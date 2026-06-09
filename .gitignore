@@ -1,0 +1,48 @@
+# ── Node ──
+node_modules/
+dist/
+.next/
+out/
+
+# ── Environment ──
+.env
+.env.local
+.env.*.local
+
+# ── TypeScript build cache ──
+*.tsbuildinfo
+
+# ── Logs ──
+*.log
+npm-debug.log*
+
+# ── OS ──
+.DS_Store
+Thumbs.db
+
+# ── Editor ──
+.vscode/
+.idea/
+*.swp
+*.swo
+*.sublime-project
+*.sublime-workspace
+
+# ── Build & Testing ──
+build/
+coverage/
+.nyc_output/
+
+# ── Cache ──
+.cache/
+.turbo/
+
+# ── Package managers ──
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+# ── Production env ──
+.env.production.local
+.env.development.local
+.env.test.local

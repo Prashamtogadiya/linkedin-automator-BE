@@ -1,0 +1,44 @@
+import cron from 'node-cron';
+import { Post } from '../models/Post';
+import { LinkedInService } from './linkedin.service';
+
+export function startScheduler(): void {
+  // Runs every minute
+  cron.schedule('* * * * *', async () => {
+    try {
+      const now = new Date();
+      const duePosts = await Post.find({
+        status: 'SCHEDULED',
+        scheduledAt: { $lte: now },
+      });
+
+      if (duePosts.length === 0) return;
+
+      console.log(`[Scheduler] Found ${duePosts.length} post(s) due for publishing.`);
+
+      for (const post of duePosts) {
+        try {
+          const linkedinPostId = await LinkedInService.publishPost(
+            post.content,
+            post.linkedinUserId
+          );
+          post.status = 'PUBLISHED';
+          post.linkedinPostId = linkedinPostId;
+          await post.save();
+          console.log(`[Scheduler] Published post ${post._id} for user ${post.linkedinUserId}.`);
+        } catch (err: unknown) {
+          const message = err instanceof Error ? err.message : 'Unknown error';
+          console.error(`[Scheduler] Failed to publish post ${post._id}: ${message}`);
+          post.status = 'FAILED';
+          post.errorMessage = message;
+          await post.save();
+        }
+      }
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : 'Unknown error';
+      console.error(`[Scheduler] Cron tick error: ${message}`);
+    }
+  });
+
+  console.log('[Scheduler] Post scheduler started (runs every minute).');
+}
