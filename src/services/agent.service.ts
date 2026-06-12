@@ -53,9 +53,25 @@ function toBoldUnicode(text: string): string {
     .join('');
 }
 
-function applyLinkedInFormatting(text: string): string {
+export function applyLinkedInFormatting(text: string): string {
   // Convert *inline bold* → Unicode bold (skip lone * used as bullet markers)
-  return text.replace(/\*([^*\n]+)\*/g, (_, inner: string) => toBoldUnicode(inner));
+  let result = text.replace(/\*([^*\n]+)\*/g, (_, inner: string) => toBoldUnicode(inner));
+
+  // LinkedIn's commentary field does not support Markdown. Backtick characters
+  // (used for inline code) cause the API to silently truncate the post at the
+  // first backtick. Strip inline code spans first (keep the inner text), then
+  // remove any remaining stray backticks.
+  result = result.replace(/`([^`\n]+)`/g, '$1'); // `code` → code
+  result = result.replace(/`/g, '');              // lone stray backticks
+
+  // LinkedIn's text parser treats ASCII '(' as the start of a special annotation/
+  // mention syntax (e.g. @[Name](urn:li:person:...)) and silently truncates the
+  // post at the first '(' it cannot parse as a valid annotation.
+  // Fix: swap ASCII parens for their visually-identical Unicode fullwidth equivalents
+  // （U+FF08） and （U+FF09）. Readers see no difference; LinkedIn's parser does.
+  result = result.replace(/\(/g, '（').replace(/\)/g, '）');
+
+  return result;
 }
 
 async function tavilySearch(query: string, maxResults = 5): Promise<TavilySearchResult[]> {
@@ -165,7 +181,10 @@ export class AgentService {
     if (!post.content) throw new Error('[Agent] Post has no content to publish.');
 
     try {
-      const linkedinPostId = await LinkedInService.publishPost(post.content, linkedinUserId);
+      // Always run formatting at publish time — this is the authoritative last step.
+      // Ensures bold (*text* → Unicode), backtick stripping, and parenthesis
+      // substitution are applied even when content was edited after generation.
+      const linkedinPostId = await LinkedInService.publishPost(applyLinkedInFormatting(post.content), linkedinUserId);
       post.status = 'PUBLISHED';
       post.linkedinPostId = linkedinPostId;
       post.scheduledAt = undefined;

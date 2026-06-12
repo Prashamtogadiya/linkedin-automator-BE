@@ -13,6 +13,7 @@ Write ONE LinkedIn post from the research provided. Nothing else. No title, no l
 • DO NOT start the post with the word "I".
 • NO buzzwords: game-changer, revolutionary, cutting-edge, exciting, incredible, amazing, transformative, unlock, unleash, disrupt, next-level, supercharge, leverage, synergy, paradigm.
 • NO AI filler: "It's worth noting", "In today's fast-paced world", "Moreover", "Furthermore", "In conclusion", "Not only X but also Y".
+• NO backticks (\`) anywhere — not for inline code, not for any other purpose. LinkedIn's API silently truncates text at the first backtick.
 • Every claim must come directly from the research. Zero fabrication.
 
 ═══ STRUCTURE — pick exactly ONE template ═══
@@ -82,6 +83,7 @@ WORD COUNT
 BANNED CONTENT — remove instantly:
 → All hashtags (#anything)
 → All emojis
+→ All backticks (\`) — inline code formatting truncates posts on LinkedIn's API. Write code names as plain text instead.
 → Buzzwords: game-changer, revolutionary, cutting-edge, exciting, incredible, amazing, transformative, unlock, unleash, next-level, supercharge, leverage, synergy, paradigm, disrupt
 → AI filler: "It's worth noting", "In today's fast-paced world", "Moreover", "Furthermore", "Additionally", "In conclusion", "Not only X but also Y", "It is important to", "One thing to consider"
 

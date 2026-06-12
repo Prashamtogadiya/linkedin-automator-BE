@@ -1,6 +1,7 @@
 import cron from 'node-cron';
 import { Post } from '../models/Post';
 import { LinkedInService } from './linkedin.service';
+import { applyLinkedInFormatting } from './agent.service';
 
 export function startScheduler(): void {
   // Runs every minute
@@ -19,7 +20,7 @@ export function startScheduler(): void {
       for (const post of duePosts) {
         try {
           const linkedinPostId = await LinkedInService.publishPost(
-            post.content,
+            applyLinkedInFormatting(post.content),
             post.linkedinUserId
           );
           post.status = 'PUBLISHED';
