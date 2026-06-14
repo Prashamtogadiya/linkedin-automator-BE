@@ -13,6 +13,9 @@ function getKey(): Buffer {
  * Output format: base64(iv[16] + authTag[16] + ciphertext)
  */
 export function encrypt(plaintext: string): string {
+  if (typeof plaintext !== 'string') {
+    throw new Error('[Encryption] encrypt() expected a string but received ' + typeof plaintext + '.');
+  }
   const key = getKey();
   const iv = randomBytes(16);
   const cipher = createCipheriv('aes-256-gcm', key, iv);

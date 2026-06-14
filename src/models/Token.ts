@@ -35,7 +35,7 @@ const TokenSchema = new Schema<IToken>(
     },
     refreshToken: {
       type: String,
-      required: true,
+      default: '',
     },
     linkedInPersonUrn: {
       type: String,

@@ -71,7 +71,9 @@ export class LinkedInService {
         linkedinUserId: sub,
         platform: 'linkedin',
         accessToken: encrypt(access_token),
-        refreshToken: encrypt(refresh_token),
+        // LinkedIn only issues a refresh_token to apps approved for it. Store
+        // an empty string when absent rather than crashing the encrypt step.
+        refreshToken: refresh_token ? encrypt(refresh_token) : '',
         linkedInPersonUrn: personUrn,
       },
       { upsert: true, new: true, setDefaultsOnInsert: true }
@@ -87,6 +89,12 @@ export class LinkedInService {
     const tokenDoc = await Token.findOne({ linkedinUserId });
     if (!tokenDoc) {
       throw new Error('[LinkedIn] No stored token found for user. Please re-link your LinkedIn account.');
+    }
+
+    // No refresh token on file (LinkedIn didn't issue one) — use the stored
+    // long-lived access token directly until it expires.
+    if (!tokenDoc.refreshToken) {
+      return decrypt(tokenDoc.accessToken);
     }
 
     const clientId = process.env.LINKEDIN_CLIENT_ID;
