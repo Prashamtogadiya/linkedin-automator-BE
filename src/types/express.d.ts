@@ -1,5 +1,6 @@
 declare namespace Express {
   interface Request {
-    linkedinUserId?: string;
+    userId?: string;
+    linkedinUserId?: string | null;
   }
 }

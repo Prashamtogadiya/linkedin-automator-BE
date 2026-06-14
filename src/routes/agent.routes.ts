@@ -11,23 +11,25 @@ import {
   getQueue,
   cronTrigger,
 } from '../controllers/agent.controller';
-import { requireAuth } from '../middleware/auth';
+import { requireAuth, requireLinkedIn } from '../middleware/auth';
 
 const router = Router();
 
-// Public cron trigger (secret-protected in handler)
+// Public cron trigger (secret-protected inside the handler)
 router.post('/cron', cronTrigger);
 
-// Authenticated routes
+// Auth-only (no LinkedIn required)
 router.get('/trending', requireAuth, getTrending);
-router.post('/generate', requireAuth, generate);
-router.get('/history', requireAuth, getHistory);
-router.get('/queue', requireAuth, getQueue);
 
-router.post('/:postId/publish', requireAuth, publish);
-router.post('/:postId/schedule', requireAuth, schedule);
-router.patch('/:postId/reschedule', requireAuth, reschedule);
-router.patch('/:postId', requireAuth, updatePost);
-router.delete('/:postId/cancel', requireAuth, cancelScheduledPost);
+// Auth + LinkedIn required
+router.post('/generate', requireAuth, requireLinkedIn, generate);
+router.get('/history', requireAuth, requireLinkedIn, getHistory);
+router.get('/queue', requireAuth, requireLinkedIn, getQueue);
+
+router.post('/:postId/publish', requireAuth, requireLinkedIn, publish);
+router.post('/:postId/schedule', requireAuth, requireLinkedIn, schedule);
+router.patch('/:postId/reschedule', requireAuth, requireLinkedIn, reschedule);
+router.patch('/:postId', requireAuth, requireLinkedIn, updatePost);
+router.delete('/:postId/cancel', requireAuth, requireLinkedIn, cancelScheduledPost);
 
 export default router;

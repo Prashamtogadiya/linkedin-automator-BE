@@ -2,10 +2,8 @@ import 'dotenv/config';
 import express, { Request, Response, NextFunction } from 'express';
 import cors from 'cors';
 import cookieParser from 'cookie-parser';
-import { connectDB } from './config/db';
 import authRoutes from './routes/auth.routes';
 import agentRoutes from './routes/agent.routes';
-import { startScheduler } from './services/scheduler.service';
 
 const app = express();
 
@@ -19,7 +17,7 @@ app.use(
     origin: frontendUrl,
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'x-register-secret'],
   })
 );
 
@@ -66,29 +64,5 @@ app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
     error: process.env.NODE_ENV === 'production' ? undefined : err.message,
   });
 });
-
-// ---------------------------------------------------------------------------
-// Start server
-// ---------------------------------------------------------------------------
-const PORT = parseInt(process.env.PORT || '5000', 10);
-
-const startServer = async (): Promise<void> => {
-  try {
-    await connectDB();
-    startScheduler();
-
-    app.listen(PORT, () => {
-      console.log(`[Server] Running on http://localhost:${PORT}`);
-      console.log(`[Server] CORS origin: ${frontendUrl}`);
-      console.log(`[Server] Environment: ${process.env.NODE_ENV || 'development'}`);
-    });
-  } catch (error: unknown) {
-    const message = error instanceof Error ? error.message : 'Unknown error';
-    console.error(`[Server] Failed to start: ${message}`);
-    process.exit(1);
-  }
-};
-
-startServer();
 
 export default app;

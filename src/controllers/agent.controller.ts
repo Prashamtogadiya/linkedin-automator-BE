@@ -12,6 +12,12 @@ import {
 import { ZodError } from 'zod';
 import { AuthRequest } from '../middleware/auth';
 
+function getLinkedInUserId(req: Request): string {
+  const id = (req as AuthRequest).linkedinUserId;
+  if (!id) throw new Error('[Agent] linkedinUserId missing — requireLinkedIn middleware must precede this handler.');
+  return id;
+}
+
 function handleError(res: Response, error: unknown, context: string): void {
   if (error instanceof ZodError) {
     res.status(400).json({
@@ -53,7 +59,7 @@ export const getTrending = async (req: Request, res: Response): Promise<void> =>
 /** POST /api/agent/generate — research+write+critic+humanize, save DRAFT, return (no publish). */
 export const generate = async (req: Request, res: Response): Promise<void> => {
   try {
-    const linkedinUserId = (req as AuthRequest).linkedinUserId;
+    const linkedinUserId = getLinkedInUserId(req);
     const parsed = generateSchema.parse(req.body);
 
     const post = await AgentService.generateDraft({
@@ -73,7 +79,7 @@ export const generate = async (req: Request, res: Response): Promise<void> => {
 /** POST /api/agent/:postId/publish — publish a draft now (optionally with edited content). */
 export const publish = async (req: Request, res: Response): Promise<void> => {
   try {
-    const linkedinUserId = (req as AuthRequest).linkedinUserId;
+    const linkedinUserId = getLinkedInUserId(req);
     const parsed = publishSchema.parse(req.body);
     const post = await AgentService.publishPost(String(req.params.postId), linkedinUserId, parsed.content);
     res.status(200).json({ success: true, message: 'Post published.', data: post });
@@ -85,7 +91,7 @@ export const publish = async (req: Request, res: Response): Promise<void> => {
 /** POST /api/agent/:postId/schedule — schedule a draft (optionally with edited content). */
 export const schedule = async (req: Request, res: Response): Promise<void> => {
   try {
-    const linkedinUserId = (req as AuthRequest).linkedinUserId;
+    const linkedinUserId = getLinkedInUserId(req);
     const parsed = scheduleSchema.parse(req.body);
     const when = futureDate(res, parsed.scheduledAt);
     if (!when) return;
@@ -100,7 +106,7 @@ export const schedule = async (req: Request, res: Response): Promise<void> => {
 /** PATCH /api/agent/:postId/reschedule — change a scheduled post's time. */
 export const reschedule = async (req: Request, res: Response): Promise<void> => {
   try {
-    const linkedinUserId = (req as AuthRequest).linkedinUserId;
+    const linkedinUserId = getLinkedInUserId(req);
     const parsed = rescheduleSchema.parse(req.body);
     const when = futureDate(res, parsed.scheduledAt);
     if (!when) return;
@@ -115,7 +121,7 @@ export const reschedule = async (req: Request, res: Response): Promise<void> => 
 /** PATCH /api/agent/:postId — edit content/topic of a draft or scheduled post. */
 export const updatePost = async (req: Request, res: Response): Promise<void> => {
   try {
-    const linkedinUserId = (req as AuthRequest).linkedinUserId;
+    const linkedinUserId = getLinkedInUserId(req);
     const parsed = updatePostSchema.parse(req.body);
     const post = await AgentService.updatePost(String(req.params.postId), linkedinUserId, parsed);
     res.status(200).json({ success: true, message: 'Post updated.', data: post });
@@ -127,7 +133,7 @@ export const updatePost = async (req: Request, res: Response): Promise<void> => 
 /** DELETE /api/agent/:postId/cancel — cancel a scheduled post (back to draft). */
 export const cancelScheduledPost = async (req: Request, res: Response): Promise<void> => {
   try {
-    const linkedinUserId = (req as AuthRequest).linkedinUserId;
+    const linkedinUserId = getLinkedInUserId(req);
     const post = await AgentService.cancelSchedule(String(req.params.postId), linkedinUserId);
     res.status(200).json({ success: true, message: 'Schedule cancelled.', data: post });
   } catch (error) {
@@ -138,7 +144,7 @@ export const cancelScheduledPost = async (req: Request, res: Response): Promise<
 /** GET /api/agent/history — current user's posts, optional ?status= filter. */
 export const getHistory = async (req: Request, res: Response): Promise<void> => {
   try {
-    const linkedinUserId = (req as AuthRequest).linkedinUserId;
+    const linkedinUserId = getLinkedInUserId(req);
     const status = req.query.status as string | undefined;
 
     const filter: Record<string, unknown> = { linkedinUserId };
@@ -154,7 +160,7 @@ export const getHistory = async (req: Request, res: Response): Promise<void> => 
 /** GET /api/agent/queue — current user's SCHEDULED posts, soonest first. */
 export const getQueue = async (req: Request, res: Response): Promise<void> => {
   try {
-    const linkedinUserId = (req as AuthRequest).linkedinUserId;
+    const linkedinUserId = getLinkedInUserId(req);
     const posts = await Post.find({ linkedinUserId, status: 'SCHEDULED' })
       .sort({ scheduledAt: 1 })
       .lean();

@@ -2,16 +2,18 @@
   "name": "linkedin-automator-backend",
   "version": "1.0.0",
   "description": "Autonomous AI Research & LinkedIn Content Creator Backend",
-  "main": "dist/app.js",
+  "main": "server.js",
   "scripts": {
-    "dev": "ts-node-dev --respawn src/app.ts",
+    "dev": "ts-node-dev --respawn src/server.ts",
     "build": "tsc",
-    "start": "node dist/app.js"
+    "start": "node dist/server.js",
+    "pm2": "npm run build && pm2 start server.js --name linkedin-automator-backend"
   },
   "dependencies": {
     "@langchain/anthropic": "^0.3.34",
     "@langchain/core": "^1.1.48",
     "axios": "^1.7.0",
+    "bcryptjs": "^3.0.3",
     "cookie-parser": "^1.4.7",
     "cors": "^2.8.5",
     "dotenv": "^16.4.0",
@@ -22,6 +24,7 @@
     "zod": "^3.23.0"
   },
   "devDependencies": {
+    "@types/bcryptjs": "^2.4.6",
     "@types/cookie-parser": "^1.4.10",
     "@types/cors": "^2.8.17",
     "@types/express": "^5.0.0",

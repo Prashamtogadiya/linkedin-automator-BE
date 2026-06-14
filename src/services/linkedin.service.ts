@@ -1,5 +1,6 @@
 import axios from 'axios';
 import { Token, IToken } from '../models/Token';
+import { encrypt, decrypt } from '../utils/encryption';
 
 interface LinkedInTokenResponse {
   access_token: string;
@@ -18,16 +19,26 @@ interface LinkedInUserInfo {
 export interface OAuthResult {
   token: IToken;
   linkedinUserId: string;
+  linkedInPersonUrn: string;
 }
 
 export class LinkedInService {
-  static async handleOAuthCallback(code: string): Promise<OAuthResult> {
+  /**
+   * Exchanges an OAuth authorization code for LinkedIn tokens, stores them
+   * encrypted, and returns the LinkedIn user ID and URN.
+   *
+   * @param code - The authorization code from LinkedIn's OAuth redirect.
+   * @param userId - The MongoDB user ID to associate with this LinkedIn account.
+   */
+  static async handleOAuthCallback(code: string, userId: string): Promise<OAuthResult> {
     const clientId = process.env.LINKEDIN_CLIENT_ID;
     const clientSecret = process.env.LINKEDIN_CLIENT_SECRET;
     const redirectUri = process.env.LINKEDIN_REDIRECT_URI;
 
     if (!clientId || !clientSecret || !redirectUri) {
-      throw new Error('[LinkedIn] OAuth configuration is incomplete. Check LINKEDIN_CLIENT_ID, LINKEDIN_CLIENT_SECRET, and LINKEDIN_REDIRECT_URI.');
+      throw new Error(
+        '[LinkedIn] OAuth configuration is incomplete. Check LINKEDIN_CLIENT_ID, LINKEDIN_CLIENT_SECRET, and LINKEDIN_REDIRECT_URI.'
+      );
     }
 
     const tokenResponse = await axios.post<LinkedInTokenResponse>(
@@ -39,53 +50,47 @@ export class LinkedInService {
         client_id: clientId,
         client_secret: clientSecret,
       }).toString(),
-      {
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      }
+      { headers: { 'Content-Type': 'application/x-www-form-urlencoded' } }
     );
 
     const { access_token, refresh_token } = tokenResponse.data;
 
     const userInfoResponse = await axios.get<LinkedInUserInfo>(
       'https://api.linkedin.com/v2/userinfo',
-      {
-        headers: { Authorization: `Bearer ${access_token}` },
-      }
+      { headers: { Authorization: `Bearer ${access_token}` } }
     );
 
     const { sub } = userInfoResponse.data;
     const personUrn = `urn:li:person:${sub}`;
 
+    // Store encrypted tokens
     const tokenDoc = await Token.findOneAndUpdate(
       { linkedinUserId: sub },
       {
+        userId,
         linkedinUserId: sub,
         platform: 'linkedin',
-        accessToken: access_token,
-        refreshToken: refresh_token,
+        accessToken: encrypt(access_token),
+        refreshToken: encrypt(refresh_token),
         linkedInPersonUrn: personUrn,
       },
       { upsert: true, new: true, setDefaultsOnInsert: true }
     );
 
-    if (!tokenDoc) {
-      throw new Error('[LinkedIn] Failed to upsert token document.');
-    }
+    if (!tokenDoc) throw new Error('[LinkedIn] Failed to upsert token document.');
 
     console.log(`[LinkedIn] OAuth callback processed. User: ${sub} URN: ${personUrn}`);
-    return { token: tokenDoc, linkedinUserId: sub };
+    return { token: tokenDoc, linkedinUserId: sub, linkedInPersonUrn: personUrn };
   }
 
   static async refreshAccessToken(linkedinUserId: string): Promise<string> {
     const tokenDoc = await Token.findOne({ linkedinUserId });
-
     if (!tokenDoc) {
-      throw new Error('[LinkedIn] No stored token found for user. Please authenticate via OAuth first.');
+      throw new Error('[LinkedIn] No stored token found for user. Please re-link your LinkedIn account.');
     }
 
     const clientId = process.env.LINKEDIN_CLIENT_ID;
     const clientSecret = process.env.LINKEDIN_CLIENT_SECRET;
-
     if (!clientId || !clientSecret) {
       throw new Error('[LinkedIn] OAuth configuration is incomplete.');
     }
@@ -95,28 +100,25 @@ export class LinkedInService {
         'https://www.linkedin.com/oauth/v2/accessToken',
         new URLSearchParams({
           grant_type: 'refresh_token',
-          refresh_token: tokenDoc.refreshToken,
-          client_id: "784l6m4jo8m3k0",
-          client_secret: "WPL_AP1.5FDrjQWYtI1l6KOx.jZ8Rlw==",
+          refresh_token: decrypt(tokenDoc.refreshToken),
+          client_id: clientId,
+          client_secret: clientSecret,
         }).toString(),
-        {
-          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        }
+        { headers: { 'Content-Type': 'application/x-www-form-urlencoded' } }
       );
 
       const { access_token, refresh_token } = tokenResponse.data;
 
-      tokenDoc.accessToken = access_token;
-      if (refresh_token) {
-        tokenDoc.refreshToken = refresh_token;
-      }
+      tokenDoc.accessToken = encrypt(access_token);
+      if (refresh_token) tokenDoc.refreshToken = encrypt(refresh_token);
       await tokenDoc.save();
 
       console.log(`[LinkedIn] Access token refreshed for user: ${linkedinUserId}`);
       return access_token;
     } catch {
+      // Fall back to existing access token if refresh fails
       console.warn('[LinkedIn] Token refresh failed. Using existing access token.');
-      return tokenDoc.accessToken;
+      return decrypt(tokenDoc.accessToken);
     }
   }
 
@@ -124,7 +126,6 @@ export class LinkedInService {
     const accessToken = await LinkedInService.refreshAccessToken(linkedinUserId);
 
     const tokenDoc = await Token.findOne({ linkedinUserId });
-
     if (!tokenDoc) {
       throw new Error('[LinkedIn] No stored token found for user. Cannot publish.');
     }
@@ -144,7 +145,7 @@ export class LinkedInService {
       },
       {
         headers: {
-          'Authorization': `Bearer ${accessToken}`,
+          Authorization: `Bearer ${accessToken}`,
           'Content-Type': 'application/json',
           'LinkedIn-Version': '202605',
           'X-Restli-Protocol-Version': '2.0.0',
@@ -152,7 +153,7 @@ export class LinkedInService {
       }
     );
 
-    const postId = response.headers['x-restli-id'] as string || '';
+    const postId = (response.headers['x-restli-id'] as string) || '';
     console.log(`[LinkedIn] Post published for user ${linkedinUserId}. Post ID: ${postId}`);
     return postId;
   }

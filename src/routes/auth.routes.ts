@@ -1,10 +1,25 @@
 import { Router } from 'express';
-import { linkedinCallback, getMe, logout } from '../controllers/auth.controller';
+import {
+  register,
+  login,
+  refreshToken,
+  logout,
+  getMe,
+  initiateLinkedIn,
+  linkedinCallback,
+} from '../controllers/auth.controller';
 
 const router = Router();
 
-router.get('/linkedin/callback', linkedinCallback);
-router.get('/me', getMe);
+router.post('/register', register);
+router.post('/login', login);
+router.post('/refresh', refreshToken);
 router.post('/logout', logout);
+router.get('/me', getMe);
+
+// LinkedIn account linking (requires authenticated user — checked inside handler
+// so the callback can issue a browser redirect instead of a JSON 401)
+router.get('/linkedin/connect', initiateLinkedIn);
+router.get('/linkedin/callback', linkedinCallback);
 
 export default router;
