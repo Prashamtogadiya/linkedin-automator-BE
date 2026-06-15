@@ -70,7 +70,7 @@ export const generate = async (req: Request, res: Response): Promise<void> => {
       brief: parsed.brief,
     });
 
-    res.status(200).json({ success: true, message: 'Draft generated.', data: post });
+    res.status(200).json({ success: true, message: 'Draft generated.', data: post.toObject() });
   } catch (error) {
     handleError(res, error, 'generate');
   }
@@ -82,7 +82,7 @@ export const publish = async (req: Request, res: Response): Promise<void> => {
     const linkedinUserId = getLinkedInUserId(req);
     const parsed = publishSchema.parse(req.body);
     const post = await AgentService.publishPost(String(req.params.postId), linkedinUserId, parsed.content);
-    res.status(200).json({ success: true, message: 'Post published.', data: post });
+    res.status(200).json({ success: true, message: 'Post published.', data: post.toObject() });
   } catch (error) {
     handleError(res, error, 'publish');
   }
@@ -97,7 +97,7 @@ export const schedule = async (req: Request, res: Response): Promise<void> => {
     if (!when) return;
 
     const post = await AgentService.schedulePost(String(req.params.postId), linkedinUserId, when, parsed.content);
-    res.status(200).json({ success: true, message: 'Post scheduled.', data: post });
+    res.status(200).json({ success: true, message: 'Post scheduled.', data: post.toObject() });
   } catch (error) {
     handleError(res, error, 'schedule');
   }
@@ -112,7 +112,7 @@ export const reschedule = async (req: Request, res: Response): Promise<void> => 
     if (!when) return;
 
     const post = await AgentService.reschedulePost(String(req.params.postId), linkedinUserId, when);
-    res.status(200).json({ success: true, message: 'Post rescheduled.', data: post });
+    res.status(200).json({ success: true, message: 'Post rescheduled.', data: post.toObject() });
   } catch (error) {
     handleError(res, error, 'reschedule');
   }
@@ -124,7 +124,7 @@ export const updatePost = async (req: Request, res: Response): Promise<void> => 
     const linkedinUserId = getLinkedInUserId(req);
     const parsed = updatePostSchema.parse(req.body);
     const post = await AgentService.updatePost(String(req.params.postId), linkedinUserId, parsed);
-    res.status(200).json({ success: true, message: 'Post updated.', data: post });
+    res.status(200).json({ success: true, message: 'Post updated.', data: post.toObject() });
   } catch (error) {
     handleError(res, error, 'updatePost');
   }
@@ -135,7 +135,7 @@ export const cancelScheduledPost = async (req: Request, res: Response): Promise<
   try {
     const linkedinUserId = getLinkedInUserId(req);
     const post = await AgentService.cancelSchedule(String(req.params.postId), linkedinUserId);
-    res.status(200).json({ success: true, message: 'Schedule cancelled.', data: post });
+    res.status(200).json({ success: true, message: 'Schedule cancelled.', data: post.toObject() });
   } catch (error) {
     handleError(res, error, 'cancelScheduledPost');
   }

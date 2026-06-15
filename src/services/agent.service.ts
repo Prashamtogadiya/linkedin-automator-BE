@@ -162,30 +162,44 @@ export class AgentService {
       new SystemMessage(HUMANIZER_SYSTEM_PROMPT),
       new HumanMessage(`Polish the voice of this post — keep ALL formatting (bullets, bold, blank lines) exactly as-is, only improve naturalness of language:\n\n${polished}`),
     ]);
-    const finalContent = applyLinkedInFormatting(llmText(humanizerResponse.content));
+    const humanizedRaw = llmText(humanizerResponse.content);
+    const finalContent = applyLinkedInFormatting(humanizedRaw);
 
-    // Step 5: Hashtag generator
+    // Step 5: Hashtag generator — use raw text so model sees readable ASCII, not Unicode bold chars
     const hashtagResponse = await llm.invoke([
       new SystemMessage(HASHTAG_SYSTEM_PROMPT),
-      new HumanMessage(`Generate 5 LinkedIn hashtags for this post:\n\n${finalContent}`),
+      new HumanMessage(`Generate 5 LinkedIn hashtags for this post:\n\n${humanizedRaw}`),
     ]);
     let hashtags: string[] = [];
+    const hashtagText = llmText(hashtagResponse.content).trim();
+    console.log('[Agent] Raw hashtag response:', hashtagText);
+
+    // Strategy 1: JSON parse
     try {
-      const hashtagText = llmText(hashtagResponse.content).trim();
-      const hashtagJson = hashtagText.replace(/^```(?:json)?/i, '').replace(/```$/, '').trim();
-      const parsed = JSON.parse(hashtagJson) as unknown[];
-      hashtags = parsed
-        .filter((h): h is string => typeof h === 'string' && h.startsWith('#'))
-        .slice(0, 5);
+      const arrayMatch = hashtagText.match(/\[[\s\S]*\]/);
+      if (arrayMatch) {
+        const parsed = JSON.parse(arrayMatch[0]) as unknown[];
+        hashtags = parsed
+          .filter((h): h is string => typeof h === 'string' && h.trim().length > 0)
+          .map((h) => {
+            const tag = h.trim().toLowerCase().replace(/\s+/g, '');
+            return tag.startsWith('#') ? tag : `#${tag}`;
+          })
+          .slice(0, 5);
+      }
     } catch {
-      console.warn('[Agent] Hashtag parse failed — storing empty array.');
+      console.warn('[Agent] JSON parse failed, falling back to text scrape.');
     }
 
-    const contentWithHashtags = hashtags.length
-      ? `${finalContent}\n\n${hashtags.join(' ')}`
-      : finalContent;
+    // Strategy 2: scrape #word tokens directly — runs whenever Strategy 1 yields nothing
+    if (hashtags.length === 0) {
+      const scraped = hashtagText.match(/#[a-zA-Z][a-zA-Z0-9]*/g) ?? [];
+      hashtags = scraped.map((t) => t.toLowerCase()).slice(0, 5);
+    }
 
-    post.content = contentWithHashtags;
+    console.log('[Agent] Parsed hashtags:', hashtags);
+
+    post.content = finalContent;
     post.hashtags = hashtags;
     await post.save();
     console.log(`[Agent] Draft ready (write→critic→humanize→hashtag). Post ID: ${post._id}`);
