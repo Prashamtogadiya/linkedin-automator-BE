@@ -141,6 +141,17 @@ export const cancelScheduledPost = async (req: Request, res: Response): Promise<
   }
 };
 
+/** DELETE /api/agent/:postId — permanently delete a DRAFT or FAILED post. */
+export const deletePost = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const linkedinUserId = getLinkedInUserId(req);
+    await AgentService.deletePost(String(req.params.postId), linkedinUserId);
+    res.status(200).json({ success: true, message: 'Post deleted.' });
+  } catch (error) {
+    handleError(res, error, 'deletePost');
+  }
+};
+
 /** GET /api/agent/history — current user's posts, optional ?status= filter. */
 export const getHistory = async (req: Request, res: Response): Promise<void> => {
   try {

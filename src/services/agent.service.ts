@@ -287,6 +287,17 @@ export class AgentService {
     return post;
   }
 
+  /** Permanently deletes a DRAFT or FAILED post. */
+  static async deletePost(postId: string, linkedinUserId: string): Promise<void> {
+    const post = await Post.findOne({ _id: postId, linkedinUserId });
+    if (!post) throw new Error('[Agent] Post not found.');
+    if (post.status === 'PUBLISHED' || post.status === 'SCHEDULED') {
+      throw new Error('[Agent] Cannot delete a published or scheduled post.');
+    }
+    await Post.deleteOne({ _id: postId });
+    console.log(`[Agent] Post ${postId} deleted.`);
+  }
+
   /**
    * AI-researched trending software-engineering topics.
    * Tavily web search + Gemini distillation. Cached for 6h.

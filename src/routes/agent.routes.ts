@@ -7,6 +7,7 @@ import {
   reschedule,
   updatePost,
   cancelScheduledPost,
+  deletePost,
   getHistory,
   getQueue,
   cronTrigger,
@@ -31,5 +32,6 @@ router.post('/:postId/schedule', requireAuth, requireLinkedIn, schedule);
 router.patch('/:postId/reschedule', requireAuth, requireLinkedIn, reschedule);
 router.patch('/:postId', requireAuth, requireLinkedIn, updatePost);
 router.delete('/:postId/cancel', requireAuth, requireLinkedIn, cancelScheduledPost);
+router.delete('/:postId', requireAuth, requireLinkedIn, deletePost);
 
 export default router;
