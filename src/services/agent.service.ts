@@ -181,7 +181,11 @@ export class AgentService {
       console.warn('[Agent] Hashtag parse failed — storing empty array.');
     }
 
-    post.content = finalContent;
+    const contentWithHashtags = hashtags.length
+      ? `${finalContent}\n\n${hashtags.join(' ')}`
+      : finalContent;
+
+    post.content = contentWithHashtags;
     post.hashtags = hashtags;
     await post.save();
     console.log(`[Agent] Draft ready (write→critic→humanize→hashtag). Post ID: ${post._id}`);
