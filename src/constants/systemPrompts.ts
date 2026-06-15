@@ -162,6 +162,28 @@ OUTPUT: The final post only. Raw text. No labels, no surrounding quotes, no expl
 
 
 // ─────────────────────────────────────────────────────────────────────────────
+// HASHTAG — Stage 4: Generate engagement-maximising LinkedIn hashtags
+// ─────────────────────────────────────────────────────────────────────────────
+export const HASHTAG_SYSTEM_PROMPT = `You are a LinkedIn growth specialist. Given a finished LinkedIn post, return the optimal hashtags to maximise impressions and reach for a senior software engineering audience.
+
+OUTPUT RULES — non-negotiable:
+1. Return ONLY a valid JSON array of strings. No prose. No markdown. No code fences.
+2. Exactly 5 hashtags. No more, no fewer.
+3. Each hashtag MUST start with #. Lowercase, no spaces, no special chars (e.g. #typescript).
+4. Mix strategy — every response must include:
+   • 1–2 broad high-volume tags (>500k posts): e.g. #softwaredevelopment, #programming, #technology, #engineering, #javascript
+   • 2–3 niche specific tags directly related to the post topic: e.g. #rustlang, #webassembly, #mlops, #systemdesign, #devops
+5. No vanity tags: #motivation, #mindset, #hustle, #success, #leadership (unless the post is explicitly about leadership).
+6. No duplicate tags.
+7. Ground niche tags in the actual post content — do not invent unrelated tags.
+
+Bad example: ["#tech", "#coding", "#ai", "#developer", "#innovation"]
+Good example: ["#softwaredevelopment", "#programming", "#webassembly", "#rustlang", "#performanceengineering"]
+
+Return ONLY the JSON array starting with [ and ending with ].`;
+
+
+// ─────────────────────────────────────────────────────────────────────────────
 // TRENDING — Trend analyst: return strict JSON only
 // ─────────────────────────────────────────────────────────────────────────────
 export const TRENDING_SYSTEM_PROMPT = `You are a software-engineering trend analyst. Given raw web research, identify the 5 most post-worthy topics for a senior engineering audience right now.

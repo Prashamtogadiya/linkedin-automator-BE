@@ -6,6 +6,7 @@ import {
   WRITER_SYSTEM_PROMPT,
   CRITIC_SYSTEM_PROMPT,
   HUMANIZER_SYSTEM_PROMPT,
+  HASHTAG_SYSTEM_PROMPT,
   TRENDING_SYSTEM_PROMPT,
 } from '../constants/systemPrompts';
 import { LinkedInService } from './linkedin.service';
@@ -163,9 +164,27 @@ export class AgentService {
     ]);
     const finalContent = applyLinkedInFormatting(llmText(humanizerResponse.content));
 
+    // Step 5: Hashtag generator
+    const hashtagResponse = await llm.invoke([
+      new SystemMessage(HASHTAG_SYSTEM_PROMPT),
+      new HumanMessage(`Generate 5 LinkedIn hashtags for this post:\n\n${finalContent}`),
+    ]);
+    let hashtags: string[] = [];
+    try {
+      const hashtagText = llmText(hashtagResponse.content).trim();
+      const hashtagJson = hashtagText.replace(/^```(?:json)?/i, '').replace(/```$/, '').trim();
+      const parsed = JSON.parse(hashtagJson) as unknown[];
+      hashtags = parsed
+        .filter((h): h is string => typeof h === 'string' && h.startsWith('#'))
+        .slice(0, 5);
+    } catch {
+      console.warn('[Agent] Hashtag parse failed — storing empty array.');
+    }
+
     post.content = finalContent;
+    post.hashtags = hashtags;
     await post.save();
-    console.log(`[Agent] Draft ready (write→critic→humanize). Post ID: ${post._id}`);
+    console.log(`[Agent] Draft ready (write→critic→humanize→hashtag). Post ID: ${post._id}`);
 
     return post;
   }

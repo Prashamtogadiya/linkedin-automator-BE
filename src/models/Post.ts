@@ -12,6 +12,7 @@ export interface IPost extends Document {
   brief: string;
   rawResearch: string;
   content: string;
+  hashtags: string[];
   status: PostStatus;
   scheduledAt: Date | undefined;
   linkedinPostId: string;
@@ -47,6 +48,10 @@ const PostSchema = new Schema<IPost>(
     },
     content: {
       type: String,
+    },
+    hashtags: {
+      type: [String],
+      default: [],
     },
     status: {
       type: String,
