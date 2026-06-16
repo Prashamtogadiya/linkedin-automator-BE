@@ -1,6 +1,6 @@
-import mongoose from 'mongoose';
+const mongoose = require('mongoose');
 
-export const connectDB = async (): Promise<void> => {
+const connectDB = async () => {
   const mongoUri = process.env.MONGODB_URI;
 
   if (!mongoUri) {
@@ -11,7 +11,7 @@ export const connectDB = async (): Promise<void> => {
   try {
     const conn = await mongoose.connect(mongoUri);
     console.log(`[DB] MongoDB connected successfully: ${conn.connection.host}`);
-  } catch (error: unknown) {
+  } catch (error) {
     if (error instanceof Error) {
       console.error(`[DB] MongoDB connection failed: ${error.message}`);
     } else {
@@ -20,3 +20,5 @@ export const connectDB = async (): Promise<void> => {
     process.exit(1);
   }
 };
+
+module.exports = { connectDB };

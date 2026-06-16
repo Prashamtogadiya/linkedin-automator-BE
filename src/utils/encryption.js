@@ -1,6 +1,6 @@
-import { createCipheriv, createDecipheriv, randomBytes, createHash } from 'crypto';
+const { createCipheriv, createDecipheriv, randomBytes, createHash } = require('crypto');
 
-function getKey(): Buffer {
+function getKey() {
   const hex = process.env.ENCRYPTION_KEY;
   if (!hex || hex.length !== 64) {
     throw new Error('[Encryption] ENCRYPTION_KEY must be a 64-character hex string (32 bytes).');
@@ -12,7 +12,7 @@ function getKey(): Buffer {
  * Encrypts a string using AES-256-GCM.
  * Output format: base64(iv[16] + authTag[16] + ciphertext)
  */
-export function encrypt(plaintext: string): string {
+function encrypt(plaintext) {
   if (typeof plaintext !== 'string') {
     throw new Error('[Encryption] encrypt() expected a string but received ' + typeof plaintext + '.');
   }
@@ -27,7 +27,7 @@ export function encrypt(plaintext: string): string {
 /**
  * Decrypts an AES-256-GCM encrypted string produced by `encrypt`.
  */
-export function decrypt(ciphertext: string): string {
+function decrypt(ciphertext) {
   const key = getKey();
   const buf = Buffer.from(ciphertext, 'base64');
   if (buf.length < 32) throw new Error('[Encryption] Ciphertext too short.');
@@ -43,6 +43,8 @@ export function decrypt(ciphertext: string): string {
  * Returns a SHA-256 hex hash of the given token.
  * Used for storing refresh tokens in the database without storing the raw value.
  */
-export function hashToken(token: string): string {
+function hashToken(token) {
   return createHash('sha256').update(token).digest('hex');
 }
+
+module.exports = { encrypt, decrypt, hashToken };

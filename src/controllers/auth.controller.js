@@ -1,12 +1,10 @@
-import { Request, Response } from 'express';
-import jwt from 'jsonwebtoken';
-import bcrypt from 'bcryptjs';
-import { randomBytes } from 'crypto';
-import { z } from 'zod';
-import { User } from '../models/User';
-import { LinkedInService } from '../services/linkedin.service';
-import { hashToken } from '../utils/encryption';
-import { AuthRequest } from '../middleware/auth';
+const jwt = require('jsonwebtoken');
+const bcrypt = require('bcryptjs');
+const { randomBytes } = require('crypto');
+const { z } = require('zod');
+const { User } = require('../models/User');
+const { LinkedInService } = require('../services/linkedin.service');
+const { hashToken } = require('../utils/encryption');
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -40,19 +38,19 @@ const loginSchema = z.object({
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
-function getJwtSecret(): string {
+function getJwtSecret() {
   const s = process.env.JWT_SECRET;
   if (!s) throw new Error('[Auth] JWT_SECRET env var is not set.');
   return s;
 }
 
-function issueAccessToken(userId: string, linkedinUserId: string | null): string {
+function issueAccessToken(userId, linkedinUserId) {
   return jwt.sign({ userId, linkedinUserId }, getJwtSecret(), {
     expiresIn: ACCESS_EXPIRY_SEC,
   });
 }
 
-function setAccessCookie(res: Response, token: string): void {
+function setAccessCookie(res, token) {
   res.cookie(ACCESS_COOKIE, token, {
     httpOnly: true,
     secure: process.env.NODE_ENV === 'production',
@@ -62,7 +60,7 @@ function setAccessCookie(res: Response, token: string): void {
   });
 }
 
-function setRefreshCookie(res: Response, token: string): void {
+function setRefreshCookie(res, token) {
   res.cookie(REFRESH_COOKIE, token, {
     httpOnly: true,
     secure: process.env.NODE_ENV === 'production',
@@ -72,12 +70,12 @@ function setRefreshCookie(res: Response, token: string): void {
   });
 }
 
-function clearAuthCookies(res: Response): void {
+function clearAuthCookies(res) {
   res.clearCookie(ACCESS_COOKIE, { path: '/' });
   res.clearCookie(REFRESH_COOKIE, { path: '/api/auth/refresh' });
 }
 
-async function issueAndStoreRefreshToken(userId: string): Promise<string> {
+async function issueAndStoreRefreshToken(userId) {
   const rawToken = randomBytes(64).toString('hex');
   const tokenHash = hashToken(rawToken);
   const now = new Date();
@@ -100,7 +98,7 @@ async function issueAndStoreRefreshToken(userId: string): Promise<string> {
 // POST /api/auth/register
 // Header: x-register-secret — must match REGISTER_SECRET env var
 // ---------------------------------------------------------------------------
-export const register = async (req: Request, res: Response): Promise<void> => {
+const register = async (req, res) => {
   try {
     const registerSecret = process.env.REGISTER_SECRET;
     if (!registerSecret) {
@@ -108,7 +106,7 @@ export const register = async (req: Request, res: Response): Promise<void> => {
       return;
     }
 
-    const provided = req.headers['x-register-secret'] as string | undefined;
+    const provided = req.headers['x-register-secret'];
     if (!provided || provided !== registerSecret) {
       res.status(403).json({ success: false, message: 'Invalid registration token.' });
       return;
@@ -148,7 +146,7 @@ export const register = async (req: Request, res: Response): Promise<void> => {
 
     console.log(`[Auth] New user registered: ${user.email} (${user._id})`);
     res.status(201).json({ success: true, message: 'Account created. Please log in.' });
-  } catch (error: unknown) {
+  } catch (error) {
     const message = error instanceof Error ? error.message : 'Unknown error';
     console.error(`[Auth] register failed: ${message}`);
     res.status(500).json({
@@ -162,7 +160,7 @@ export const register = async (req: Request, res: Response): Promise<void> => {
 // ---------------------------------------------------------------------------
 // POST /api/auth/login
 // ---------------------------------------------------------------------------
-export const login = async (req: Request, res: Response): Promise<void> => {
+const login = async (req, res) => {
   try {
     const parsed = loginSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -205,7 +203,7 @@ export const login = async (req: Request, res: Response): Promise<void> => {
         hasLinkedIn: !!user.linkedinUserId,
       },
     });
-  } catch (error: unknown) {
+  } catch (error) {
     const message = error instanceof Error ? error.message : 'Unknown error';
     console.error(`[Auth] login failed: ${message}`);
     res.status(500).json({
@@ -221,9 +219,9 @@ export const login = async (req: Request, res: Response): Promise<void> => {
 // Uses the httpOnly refresh_token cookie (restricted to this path).
 // Issues a new access token + rotates the refresh token.
 // ---------------------------------------------------------------------------
-export const refreshToken = async (req: Request, res: Response): Promise<void> => {
+const refreshToken = async (req, res) => {
   try {
-    const rawToken = req.cookies?.[REFRESH_COOKIE] as string | undefined;
+    const rawToken = req.cookies?.[REFRESH_COOKIE];
     if (!rawToken) {
       res.status(401).json({ success: false, message: 'No refresh token provided.' });
       return;
@@ -265,7 +263,7 @@ export const refreshToken = async (req: Request, res: Response): Promise<void> =
         hasLinkedIn: !!user.linkedinUserId,
       },
     });
-  } catch (error: unknown) {
+  } catch (error) {
     const message = error instanceof Error ? error.message : 'Unknown error';
     console.error(`[Auth] refreshToken failed: ${message}`);
     res.status(500).json({ success: false, message: 'Token refresh failed.' });
@@ -276,9 +274,9 @@ export const refreshToken = async (req: Request, res: Response): Promise<void> =
 // POST /api/auth/logout
 // Revokes the current refresh token and clears all auth cookies.
 // ---------------------------------------------------------------------------
-export const logout = async (req: Request, res: Response): Promise<void> => {
+const logout = async (req, res) => {
   try {
-    const rawToken = req.cookies?.[REFRESH_COOKIE] as string | undefined;
+    const rawToken = req.cookies?.[REFRESH_COOKIE];
     if (rawToken) {
       const tokenHash = hashToken(rawToken);
       await User.updateOne(
@@ -298,17 +296,17 @@ export const logout = async (req: Request, res: Response): Promise<void> => {
 // GET /api/auth/me
 // Returns the current user from the access_token cookie.
 // ---------------------------------------------------------------------------
-export const getMe = async (req: Request, res: Response): Promise<void> => {
+const getMe = async (req, res) => {
   try {
-    const token = req.cookies?.[ACCESS_COOKIE] as string | undefined;
+    const token = req.cookies?.[ACCESS_COOKIE];
     if (!token) {
       res.status(401).json({ success: false, message: 'Not authenticated.' });
       return;
     }
 
-    let payload: { userId: string; linkedinUserId: string | null };
+    let payload;
     try {
-      payload = jwt.verify(token, getJwtSecret()) as typeof payload;
+      payload = jwt.verify(token, getJwtSecret());
     } catch {
       res.status(401).json({ success: false, message: 'Invalid or expired session.' });
       return;
@@ -331,7 +329,7 @@ export const getMe = async (req: Request, res: Response): Promise<void> => {
         hasLinkedIn: !!user.linkedinUserId,
       },
     });
-  } catch (error: unknown) {
+  } catch (error) {
     const message = error instanceof Error ? error.message : 'Unknown error';
     console.error(`[Auth] getMe failed: ${message}`);
     res.status(500).json({ success: false, message: 'Failed to fetch user info.' });
@@ -344,19 +342,19 @@ export const getMe = async (req: Request, res: Response): Promise<void> => {
 // The user's ID is embedded in a short-lived state JWT so we know who to
 // link the LinkedIn account to when the OAuth callback arrives.
 // ---------------------------------------------------------------------------
-export const initiateLinkedIn = (req: Request, res: Response): void => {
+const initiateLinkedIn = (req, res) => {
   const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:3000';
 
   try {
-    const accessToken = req.cookies?.[ACCESS_COOKIE] as string | undefined;
+    const accessToken = req.cookies?.[ACCESS_COOKIE];
     if (!accessToken) {
       res.redirect(`${frontendUrl}?linkedin=error&reason=not_authenticated`);
       return;
     }
 
-    let payload: { userId: string };
+    let payload;
     try {
-      payload = jwt.verify(accessToken, getJwtSecret()) as typeof payload;
+      payload = jwt.verify(accessToken, getJwtSecret());
     } catch {
       res.redirect(`${frontendUrl}?linkedin=error&reason=session_expired`);
       return;
@@ -381,7 +379,7 @@ export const initiateLinkedIn = (req: Request, res: Response): void => {
       `&state=${encodeURIComponent(state)}`;
 
     res.redirect(oauthUrl);
-  } catch (error: unknown) {
+  } catch (error) {
     const message = error instanceof Error ? error.message : 'Unknown error';
     console.error(`[Auth] initiateLinkedIn failed: ${message}`);
     res.redirect(`${frontendUrl}?linkedin=error&reason=${encodeURIComponent(message)}`);
@@ -393,16 +391,16 @@ export const initiateLinkedIn = (req: Request, res: Response): void => {
 // Completes LinkedIn OAuth, links the account to the logged-in user, and
 // issues a fresh access token that includes the new linkedinUserId.
 // ---------------------------------------------------------------------------
-export const linkedinCallback = async (req: Request, res: Response): Promise<void> => {
+const linkedinCallback = async (req, res) => {
   const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:3000';
 
   try {
-    const code = req.query.code as string | undefined;
-    const stateParam = req.query.state as string | undefined;
-    const errorParam = req.query.error as string | undefined;
+    const code = req.query.code;
+    const stateParam = req.query.state;
+    const errorParam = req.query.error;
 
     if (errorParam) {
-      const desc = (req.query.error_description as string) || errorParam;
+      const desc = req.query.error_description || errorParam;
       console.error(`[Auth] LinkedIn OAuth error: ${errorParam} — ${desc}`);
       res.redirect(`${frontendUrl}?linkedin=error&reason=${encodeURIComponent(errorParam)}`);
       return;
@@ -414,9 +412,9 @@ export const linkedinCallback = async (req: Request, res: Response): Promise<voi
     }
 
     // Verify the state JWT to get the userId
-    let statePayload: { userId: string };
+    let statePayload;
     try {
-      statePayload = jwt.verify(stateParam, getJwtSecret()) as typeof statePayload;
+      statePayload = jwt.verify(stateParam, getJwtSecret());
     } catch {
       res.redirect(`${frontendUrl}?linkedin=error&reason=invalid_state`);
       return;
@@ -439,9 +437,19 @@ export const linkedinCallback = async (req: Request, res: Response): Promise<voi
 
     console.log(`[Auth] LinkedIn linked for user ${userId}: ${linkedinUserId}`);
     res.redirect(`${frontendUrl}?linkedin=success`);
-  } catch (error: unknown) {
+  } catch (error) {
     const message = error instanceof Error ? error.message : 'Unknown error';
     console.error(`[Auth] linkedinCallback failed: ${message}`);
     res.redirect(`${frontendUrl}?linkedin=error&reason=${encodeURIComponent(message)}`);
   }
+};
+
+module.exports = {
+  register,
+  login,
+  refreshToken,
+  logout,
+  getMe,
+  initiateLinkedIn,
+  linkedinCallback,
 };

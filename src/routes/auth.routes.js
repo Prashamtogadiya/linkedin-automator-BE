@@ -1,5 +1,5 @@
-import { Router } from 'express';
-import {
+const { Router } = require('express');
+const {
   register,
   login,
   refreshToken,
@@ -7,7 +7,7 @@ import {
   getMe,
   initiateLinkedIn,
   linkedinCallback,
-} from '../controllers/auth.controller';
+} = require('../controllers/auth.controller');
 
 const router = Router();
 
@@ -22,4 +22,4 @@ router.get('/me', getMe);
 router.get('/linkedin/connect', initiateLinkedIn);
 router.get('/linkedin/callback', linkedinCallback);
 
-export default router;
+module.exports = router;

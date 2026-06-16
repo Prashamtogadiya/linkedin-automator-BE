@@ -1,36 +1,16 @@
-import axios from 'axios';
-import { Token, IToken } from '../models/Token';
-import { encrypt, decrypt } from '../utils/encryption';
+const axios = require('axios');
+const { Token } = require('../models/Token');
+const { encrypt, decrypt } = require('../utils/encryption');
 
-interface LinkedInTokenResponse {
-  access_token: string;
-  expires_in: number;
-  refresh_token: string;
-  refresh_token_expires_in: number;
-  scope: string;
-}
-
-interface LinkedInUserInfo {
-  sub: string;
-  name: string;
-  email: string;
-}
-
-export interface OAuthResult {
-  token: IToken;
-  linkedinUserId: string;
-  linkedInPersonUrn: string;
-}
-
-export class LinkedInService {
+class LinkedInService {
   /**
    * Exchanges an OAuth authorization code for LinkedIn tokens, stores them
    * encrypted, and returns the LinkedIn user ID and URN.
    *
-   * @param code - The authorization code from LinkedIn's OAuth redirect.
-   * @param userId - The MongoDB user ID to associate with this LinkedIn account.
+   * @param {string} code - The authorization code from LinkedIn's OAuth redirect.
+   * @param {string} userId - The MongoDB user ID to associate with this LinkedIn account.
    */
-  static async handleOAuthCallback(code: string, userId: string): Promise<OAuthResult> {
+  static async handleOAuthCallback(code, userId) {
     const clientId = process.env.LINKEDIN_CLIENT_ID;
     const clientSecret = process.env.LINKEDIN_CLIENT_SECRET;
     const redirectUri = process.env.LINKEDIN_REDIRECT_URI;
@@ -41,7 +21,7 @@ export class LinkedInService {
       );
     }
 
-    const tokenResponse = await axios.post<LinkedInTokenResponse>(
+    const tokenResponse = await axios.post(
       'https://www.linkedin.com/oauth/v2/accessToken',
       new URLSearchParams({
         grant_type: 'authorization_code',
@@ -55,7 +35,7 @@ export class LinkedInService {
 
     const { access_token, refresh_token } = tokenResponse.data;
 
-    const userInfoResponse = await axios.get<LinkedInUserInfo>(
+    const userInfoResponse = await axios.get(
       'https://api.linkedin.com/v2/userinfo',
       { headers: { Authorization: `Bearer ${access_token}` } }
     );
@@ -85,7 +65,7 @@ export class LinkedInService {
     return { token: tokenDoc, linkedinUserId: sub, linkedInPersonUrn: personUrn };
   }
 
-  static async refreshAccessToken(linkedinUserId: string): Promise<string> {
+  static async refreshAccessToken(linkedinUserId) {
     const tokenDoc = await Token.findOne({ linkedinUserId });
     if (!tokenDoc) {
       throw new Error('[LinkedIn] No stored token found for user. Please re-link your LinkedIn account.');
@@ -104,7 +84,7 @@ export class LinkedInService {
     }
 
     try {
-      const tokenResponse = await axios.post<LinkedInTokenResponse>(
+      const tokenResponse = await axios.post(
         'https://www.linkedin.com/oauth/v2/accessToken',
         new URLSearchParams({
           grant_type: 'refresh_token',
@@ -130,7 +110,7 @@ export class LinkedInService {
     }
   }
 
-  static async publishPost(content: string, linkedinUserId: string): Promise<string> {
+  static async publishPost(content, linkedinUserId) {
     const accessToken = await LinkedInService.refreshAccessToken(linkedinUserId);
 
     const tokenDoc = await Token.findOne({ linkedinUserId });
@@ -161,8 +141,10 @@ export class LinkedInService {
       }
     );
 
-    const postId = (response.headers['x-restli-id'] as string) || '';
+    const postId = response.headers['x-restli-id'] || '';
     console.log(`[LinkedIn] Post published for user ${linkedinUserId}. Post ID: ${postId}`);
     return postId;
   }
 }
+
+module.exports = { LinkedInService };

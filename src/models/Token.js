@@ -1,17 +1,7 @@
-import mongoose, { Document, Schema, Types } from 'mongoose';
+const mongoose = require('mongoose');
+const { Schema } = mongoose;
 
-export interface IToken extends Document {
-  userId: Types.ObjectId;
-  linkedinUserId: string;
-  platform: string;
-  accessToken: string;   // AES-256-GCM encrypted
-  refreshToken: string;  // AES-256-GCM encrypted
-  linkedInPersonUrn: string;
-  createdAt: Date;
-  updatedAt: Date;
-}
-
-const TokenSchema = new Schema<IToken>(
+const TokenSchema = new Schema(
   {
     userId: {
       type: Schema.Types.ObjectId,
@@ -45,4 +35,6 @@ const TokenSchema = new Schema<IToken>(
   { timestamps: true }
 );
 
-export const Token = mongoose.model<IToken>('Token', TokenSchema);
+const Token = mongoose.model('Token', TokenSchema);
+
+module.exports = { Token };

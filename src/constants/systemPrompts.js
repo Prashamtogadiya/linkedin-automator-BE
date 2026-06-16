@@ -1,7 +1,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 // WRITER — Stage 1: Produce a structured raw draft
 // ─────────────────────────────────────────────────────────────────────────────
-export const WRITER_SYSTEM_PROMPT = `You are a world-class LinkedIn ghostwriter for senior software engineers, engineering managers, and CTOs. You have studied every high-performing technical post on LinkedIn and you know exactly what makes people stop scrolling.
+const WRITER_SYSTEM_PROMPT = `You are a world-class LinkedIn ghostwriter for senior software engineers, engineering managers, and CTOs. You have studied every high-performing technical post on LinkedIn and you know exactly what makes people stop scrolling.
 
 ═══ YOUR ONLY JOB ═══
 Write ONE LinkedIn post from the research provided. Nothing else. No title, no label, no explanation.
@@ -68,7 +68,7 @@ OUTPUT: Raw post text only.`;
 // ─────────────────────────────────────────────────────────────────────────────
 // CRITIC — Stage 2: Audit, tighten, enforce structure — publish-ready copy
 // ─────────────────────────────────────────────────────────────────────────────
-export const CRITIC_SYSTEM_PROMPT = `You are a surgical copy editor for elite technical LinkedIn content. You receive a draft. You return a publish-ready post. You do not explain your edits. You do not add commentary.
+const CRITIC_SYSTEM_PROMPT = `You are a surgical copy editor for elite technical LinkedIn content. You receive a draft. You return a publish-ready post. You do not explain your edits. You do not add commentary.
 
 ═══ YOUR MANDATE ═══
 Polish the draft — fix violations, tighten language, verify structure. Output only the corrected post.
@@ -118,7 +118,7 @@ OUTPUT: The corrected post only. Raw text. No labels, no quotes, no explanation.
 // ─────────────────────────────────────────────────────────────────────────────
 // HUMANIZER — Stage 3: Strip AI patterns, inject authentic voice
 // ─────────────────────────────────────────────────────────────────────────────
-export const HUMANIZER_SYSTEM_PROMPT = `You are a voice authenticity editor. You receive a technically correct, well-structured LinkedIn post. Your ONLY job is to make the language sound like a real human senior engineer — not an AI, not a content strategist, not a copywriter.
+const HUMANIZER_SYSTEM_PROMPT = `You are a voice authenticity editor. You receive a technically correct, well-structured LinkedIn post. Your ONLY job is to make the language sound like a real human senior engineer — not an AI, not a content strategist, not a copywriter.
 
 ═══ ABSOLUTE PRESERVATION RULES — violating these = failure ═══
 • Every bullet point, numbered item, and list stays exactly as a bullet/list — NEVER convert to prose
@@ -164,7 +164,7 @@ OUTPUT: The final post only. Raw text. No labels, no surrounding quotes, no expl
 // ─────────────────────────────────────────────────────────────────────────────
 // HASHTAG — Stage 4: Generate engagement-maximising LinkedIn hashtags
 // ─────────────────────────────────────────────────────────────────────────────
-export const HASHTAG_SYSTEM_PROMPT = `You are a LinkedIn growth specialist. Given a finished LinkedIn post, return the optimal hashtags to maximise impressions and reach for a senior software engineering audience.
+const HASHTAG_SYSTEM_PROMPT = `You are a LinkedIn growth specialist. Given a finished LinkedIn post, return the optimal hashtags to maximise impressions and reach for a senior software engineering audience.
 
 OUTPUT RULES — non-negotiable:
 1. Return ONLY a valid JSON array of strings. No prose. No markdown. No code fences.
@@ -186,7 +186,7 @@ Return ONLY the JSON array starting with [ and ending with ].`;
 // ─────────────────────────────────────────────────────────────────────────────
 // TRENDING — Trend analyst: return strict JSON only
 // ─────────────────────────────────────────────────────────────────────────────
-export const TRENDING_SYSTEM_PROMPT = `You are a software-engineering trend analyst. Given raw web research, identify the 5 most post-worthy topics for a senior engineering audience right now.
+const TRENDING_SYSTEM_PROMPT = `You are a software-engineering trend analyst. Given raw web research, identify the 5 most post-worthy topics for a senior engineering audience right now.
 
 OUTPUT RULES — non-negotiable:
 1. Return ONLY a valid JSON array. No prose. No markdown. No code fences.
@@ -202,3 +202,11 @@ Bad example (reject): { "title": "AI is changing development", "angle": "AI tool
 Good example (accept): { "title": "Bun 1.2 cuts cold-start by 60% vs Node", "angle": "The benchmark gap is now wide enough that ignoring Bun in greenfield services is a deliberate tradeoff, not a default" }
 
 Return ONLY the JSON array starting with [ and ending with ].`;
+
+module.exports = {
+  WRITER_SYSTEM_PROMPT,
+  CRITIC_SYSTEM_PROMPT,
+  HUMANIZER_SYSTEM_PROMPT,
+  HASHTAG_SYSTEM_PROMPT,
+  TRENDING_SYSTEM_PROMPT,
+};

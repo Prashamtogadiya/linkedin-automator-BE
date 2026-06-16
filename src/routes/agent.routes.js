@@ -1,5 +1,5 @@
-import { Router } from 'express';
-import {
+const { Router } = require('express');
+const {
   getTrending,
   generate,
   publish,
@@ -11,8 +11,8 @@ import {
   getHistory,
   getQueue,
   cronTrigger,
-} from '../controllers/agent.controller';
-import { requireAuth, requireLinkedIn } from '../middleware/auth';
+} = require('../controllers/agent.controller');
+const { requireAuth, requireLinkedIn } = require('../middleware/auth');
 
 const router = Router();
 
@@ -34,4 +34,4 @@ router.patch('/:postId', requireAuth, requireLinkedIn, updatePost);
 router.delete('/:postId/cancel', requireAuth, requireLinkedIn, cancelScheduledPost);
 router.delete('/:postId', requireAuth, requireLinkedIn, deletePost);
 
-export default router;
+module.exports = router;

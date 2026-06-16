@@ -1,27 +1,7 @@
-import mongoose, { Document, Schema } from 'mongoose';
+const mongoose = require('mongoose');
+const { Schema } = mongoose;
 
-export type PostStatus = 'DRAFT' | 'SCHEDULED' | 'PUBLISHED' | 'FAILED';
-
-export type GenerateMode = 'quick' | 'detailed' | 'cron';
-
-export interface IPost extends Document {
-  linkedinUserId: string;
-  topic: string;
-  mode: GenerateMode;
-  postType: string;
-  brief: string;
-  rawResearch: string;
-  content: string;
-  hashtags: string[];
-  status: PostStatus;
-  scheduledAt: Date | undefined;
-  linkedinPostId: string;
-  errorMessage: string;
-  createdAt: Date;
-  updatedAt: Date;
-}
-
-const PostSchema = new Schema<IPost>(
+const PostSchema = new Schema(
   {
     linkedinUserId: {
       type: String,
@@ -73,4 +53,6 @@ const PostSchema = new Schema<IPost>(
   }
 );
 
-export const Post = mongoose.model<IPost>('Post', PostSchema);
+const Post = mongoose.model('Post', PostSchema);
+
+module.exports = { Post };

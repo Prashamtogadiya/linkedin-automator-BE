@@ -1,15 +1,14 @@
-import { ChatAnthropic } from '@langchain/anthropic';
-import { BaseMessage } from '@langchain/core/messages';
+const { ChatAnthropic } = require('@langchain/anthropic');
 
 const MAX_RETRIES = 4;
 const BASE_DELAY_MS = 5_000; // 5 s base delay for rate-limit backoff
 
-function sleep(ms: number): Promise<void> {
+function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 /** Checks whether an error looks like an Anthropic 429 / overloaded error. */
-function isRateLimitError(err: unknown): boolean {
+function isRateLimitError(err) {
   const msg = err instanceof Error ? err.message : String(err);
   return (
     msg.includes('429') ||
@@ -20,15 +19,13 @@ function isRateLimitError(err: unknown): boolean {
 }
 
 /** Wraps a ChatAnthropic instance with exponential-backoff retry on rate-limit errors. */
-export class RetryableChatAnthropic {
-  private llm: ChatAnthropic;
-
-  constructor(llm: ChatAnthropic) {
+class RetryableChatAnthropic {
+  constructor(llm) {
     this.llm = llm;
   }
 
-  async invoke(messages: BaseMessage[]): Promise<Awaited<ReturnType<ChatAnthropic['invoke']>>> {
-    let lastError: unknown;
+  async invoke(messages) {
+    let lastError;
 
     for (let attempt = 0; attempt < MAX_RETRIES; attempt++) {
       try {
@@ -62,7 +59,7 @@ export class RetryableChatAnthropic {
  * Returns a RetryableChatAnthropic instance backed by claude-sonnet-4-5.
  * Reads ANTHROPIC_API_KEY from environment variables.
  */
-export const getAnthropicLLM = (): RetryableChatAnthropic => {
+const getAnthropicLLM = () => {
   const apiKey = process.env.ANTHROPIC_API_KEY;
 
   if (!apiKey) {
@@ -78,3 +75,5 @@ export const getAnthropicLLM = (): RetryableChatAnthropic => {
 
   return new RetryableChatAnthropic(llm);
 };
+
+module.exports = { RetryableChatAnthropic, getAnthropicLLM };

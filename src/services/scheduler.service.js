@@ -1,9 +1,9 @@
-import cron from 'node-cron';
-import { Post } from '../models/Post';
-import { LinkedInService } from './linkedin.service';
-import { applyLinkedInFormatting } from './agent.service';
+const cron = require('node-cron');
+const { Post } = require('../models/Post');
+const { LinkedInService } = require('./linkedin.service');
+const { applyLinkedInFormatting } = require('./agent.service');
 
-export function startScheduler(): void {
+function startScheduler() {
   // Runs every minute
   cron.schedule('* * * * *', async () => {
     try {
@@ -27,7 +27,7 @@ export function startScheduler(): void {
           post.linkedinPostId = linkedinPostId;
           await post.save();
           console.log(`[Scheduler] Published post ${post._id} for user ${post.linkedinUserId}.`);
-        } catch (err: unknown) {
+        } catch (err) {
           const message = err instanceof Error ? err.message : 'Unknown error';
           console.error(`[Scheduler] Failed to publish post ${post._id}: ${message}`);
           post.status = 'FAILED';
@@ -35,7 +35,7 @@ export function startScheduler(): void {
           await post.save();
         }
       }
-    } catch (err: unknown) {
+    } catch (err) {
       const message = err instanceof Error ? err.message : 'Unknown error';
       console.error(`[Scheduler] Cron tick error: ${message}`);
     }
@@ -43,3 +43,5 @@ export function startScheduler(): void {
 
   console.log('[Scheduler] Post scheduler started (runs every minute).');
 }
+
+module.exports = { startScheduler };

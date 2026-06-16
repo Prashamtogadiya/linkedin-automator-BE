@@ -1,11 +1,11 @@
-import { z } from 'zod';
+const { z } = require('zod');
 
 const topicField = z
   .string({ required_error: 'Topic is required.' })
   .min(3, { message: 'Topic must be at least 3 characters long.' })
   .max(500, { message: 'Topic must not exceed 500 characters.' });
 
-export const generateSchema = z
+const generateSchema = z
   .object({
     mode: z.enum(['quick', 'detailed'], { required_error: 'Mode is required.' }),
     topic: topicField,
@@ -17,33 +17,39 @@ export const generateSchema = z
     path: ['brief'],
   });
 
-export const publishSchema = z.object({
+const publishSchema = z.object({
   content: z.string().max(5000).optional(),
 });
 
-export const scheduleSchema = z.object({
+const scheduleSchema = z.object({
   scheduledAt: z
     .string({ required_error: 'scheduledAt is required.' })
     .datetime({ message: 'scheduledAt must be a valid ISO 8601 datetime string.' }),
   content: z.string().max(5000).optional(),
 });
 
-export const rescheduleSchema = z.object({
+const rescheduleSchema = z.object({
   scheduledAt: z
     .string({ required_error: 'scheduledAt is required.' })
     .datetime({ message: 'scheduledAt must be a valid ISO 8601 datetime string.' }),
 });
 
-export const updatePostSchema = z.object({
+const updatePostSchema = z.object({
   content: z.string().max(5000).optional(),
   topic: z.string().max(500).optional(),
 });
 
-export const cronTriggerSchema = z.object({
+const cronTriggerSchema = z.object({
   topic: topicField,
   secret: z.string({ required_error: 'Secret is required.' }),
   linkedinUserId: z.string({ required_error: 'linkedinUserId is required.' }),
 });
 
-export type GenerateInput = z.infer<typeof generateSchema>;
-export type CronTriggerInput = z.infer<typeof cronTriggerSchema>;
+module.exports = {
+  generateSchema,
+  publishSchema,
+  scheduleSchema,
+  rescheduleSchema,
+  updatePostSchema,
+  cronTriggerSchema,
+};

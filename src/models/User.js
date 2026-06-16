@@ -1,24 +1,7 @@
-import mongoose, { Document, Schema, Types } from 'mongoose';
+const mongoose = require('mongoose');
+const { Schema } = mongoose;
 
-export interface IRefreshToken {
-  tokenHash: string;
-  createdAt: Date;
-  expiresAt: Date;
-}
-
-export interface IUser extends Document {
-  _id: Types.ObjectId;
-  email: string;
-  name: string;
-  password: string;
-  linkedinUserId: string | null;
-  linkedinPersonUrn: string | null;
-  refreshTokens: IRefreshToken[];
-  createdAt: Date;
-  updatedAt: Date;
-}
-
-const RefreshTokenSchema = new Schema<IRefreshToken>(
+const RefreshTokenSchema = new Schema(
   {
     tokenHash: { type: String, required: true },
     createdAt: { type: Date, required: true },
@@ -27,7 +10,7 @@ const RefreshTokenSchema = new Schema<IRefreshToken>(
   { _id: false }
 );
 
-const UserSchema = new Schema<IUser>(
+const UserSchema = new Schema(
   {
     email: {
       type: String,
@@ -64,4 +47,6 @@ const UserSchema = new Schema<IUser>(
   { timestamps: true }
 );
 
-export const User = mongoose.model<IUser>('User', UserSchema);
+const User = mongoose.model('User', UserSchema);
+
+module.exports = { User };

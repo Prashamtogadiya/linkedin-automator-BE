@@ -1,48 +1,23 @@
-import axios from 'axios';
-import { SystemMessage, HumanMessage } from '@langchain/core/messages';
-import { Post, IPost, GenerateMode } from '../models/Post';
-import { getAnthropicLLM } from '../config/anthropic';
-import {
+const axios = require('axios');
+const { SystemMessage, HumanMessage } = require('@langchain/core/messages');
+const { Post } = require('../models/Post');
+const { getAnthropicLLM } = require('../config/anthropic');
+const {
   WRITER_SYSTEM_PROMPT,
   CRITIC_SYSTEM_PROMPT,
   HUMANIZER_SYSTEM_PROMPT,
   HASHTAG_SYSTEM_PROMPT,
   TRENDING_SYSTEM_PROMPT,
-} from '../constants/systemPrompts';
-import { LinkedInService } from './linkedin.service';
+} = require('../constants/systemPrompts');
+const { LinkedInService } = require('./linkedin.service');
 
-interface TavilySearchResult {
-  title: string;
-  url: string;
-  content: string;
-  score: number;
-}
-
-interface TavilySearchResponse {
-  query: string;
-  results: TavilySearchResult[];
-}
-
-export interface TrendingTopic {
-  title: string;
-  angle: string;
-}
-
-export interface GenerateInput {
-  linkedinUserId: string;
-  mode: GenerateMode;
-  topic: string;
-  postType?: string;
-  brief?: string;
-}
-
-function llmText(content: unknown): string {
+function llmText(content) {
   return typeof content === 'string' ? content : String(content);
 }
 
 // LinkedIn has no native markdown — convert *asterisk* bold markers to Unicode
 // sans-serif bold characters so bold actually renders in the LinkedIn feed.
-function toBoldUnicode(text: string): string {
+function toBoldUnicode(text) {
   return [...text]
     .map((ch) => {
       const c = ch.charCodeAt(0);
@@ -54,9 +29,9 @@ function toBoldUnicode(text: string): string {
     .join('');
 }
 
-export function applyLinkedInFormatting(text: string): string {
+function applyLinkedInFormatting(text) {
   // Convert *inline bold* → Unicode bold (skip lone * used as bullet markers)
-  let result = text.replace(/\*([^*\n]+)\*/g, (_, inner: string) => toBoldUnicode(inner));
+  let result = text.replace(/\*([^*\n]+)\*/g, (_, inner) => toBoldUnicode(inner));
 
   // LinkedIn's commentary field does not support Markdown. Backtick characters
   // (used for inline code) cause the API to silently truncate the post at the
@@ -75,13 +50,13 @@ export function applyLinkedInFormatting(text: string): string {
   return result;
 }
 
-async function tavilySearch(query: string, maxResults = 5): Promise<TavilySearchResult[]> {
+async function tavilySearch(query, maxResults = 5) {
   const tavilyApiKey = process.env.TAVILY_API_KEY;
   if (!tavilyApiKey) {
     throw new Error('[Agent] TAVILY_API_KEY is not defined in environment variables.');
   }
 
-  const response = await axios.post<TavilySearchResponse>(
+  const response = await axios.post(
     'https://api.tavily.com/search',
     { query, search_depth: 'advanced', max_results: maxResults },
     {
@@ -97,16 +72,16 @@ async function tavilySearch(query: string, maxResults = 5): Promise<TavilySearch
 }
 
 // In-memory cache for trending topics
-let trendingCache: { topics: TrendingTopic[]; fetchedAt: number } | null = null;
+let trendingCache = null;
 const TRENDING_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours — one fetch per day, shared across all users
 
-export class AgentService {
+class AgentService {
   /**
    * Researches a topic, writes a draft, critiques, then humanizes.
    * Saves the post as DRAFT and returns it WITHOUT publishing.
    * The user reviews/edits the content, then calls publish or schedule.
    */
-  static async generateDraft(input: GenerateInput): Promise<IPost> {
+  static async generateDraft(input) {
     const { linkedinUserId, mode, topic, postType, brief } = input;
 
     const post = new Post({
@@ -170,7 +145,7 @@ export class AgentService {
       new SystemMessage(HASHTAG_SYSTEM_PROMPT),
       new HumanMessage(`Generate 5 LinkedIn hashtags for this post:\n\n${humanizedRaw}`),
     ]);
-    let hashtags: string[] = [];
+    let hashtags = [];
     const hashtagText = llmText(hashtagResponse.content).trim();
     console.log('[Agent] Raw hashtag response:', hashtagText);
 
@@ -178,9 +153,9 @@ export class AgentService {
     try {
       const arrayMatch = hashtagText.match(/\[[\s\S]*\]/);
       if (arrayMatch) {
-        const parsed = JSON.parse(arrayMatch[0]) as unknown[];
+        const parsed = JSON.parse(arrayMatch[0]);
         hashtags = parsed
-          .filter((h): h is string => typeof h === 'string' && h.trim().length > 0)
+          .filter((h) => typeof h === 'string' && h.trim().length > 0)
           .map((h) => {
             const tag = h.trim().toLowerCase().replace(/\s+/g, '');
             return tag.startsWith('#') ? tag : `#${tag}`;
@@ -208,7 +183,7 @@ export class AgentService {
   }
 
   /** Publishes an existing DRAFT/SCHEDULED post immediately. Optionally updates content first. */
-  static async publishPost(postId: string, linkedinUserId: string, content?: string): Promise<IPost> {
+  static async publishPost(postId, linkedinUserId, content) {
     const post = await Post.findOne({ _id: postId, linkedinUserId });
     if (!post) throw new Error('[Agent] Post not found.');
 
@@ -228,7 +203,7 @@ export class AgentService {
       post.errorMessage = '';
       await post.save();
       console.log(`[Agent] Post ${post._id} published. LinkedIn ID: ${linkedinPostId}`);
-    } catch (err: unknown) {
+    } catch (err) {
       const message = err instanceof Error ? err.message : 'Unknown publish error.';
       post.status = 'FAILED';
       post.errorMessage = message;
@@ -241,12 +216,7 @@ export class AgentService {
   }
 
   /** Schedules a DRAFT post for future publishing. Optionally updates content first. */
-  static async schedulePost(
-    postId: string,
-    linkedinUserId: string,
-    scheduledAt: Date,
-    content?: string
-  ): Promise<IPost> {
+  static async schedulePost(postId, linkedinUserId, scheduledAt, content) {
     const post = await Post.findOne({ _id: postId, linkedinUserId });
     if (!post) throw new Error('[Agent] Post not found.');
 
@@ -264,7 +234,7 @@ export class AgentService {
   }
 
   /** Changes the scheduled time of an already-SCHEDULED post. */
-  static async reschedulePost(postId: string, linkedinUserId: string, scheduledAt: Date): Promise<IPost> {
+  static async reschedulePost(postId, linkedinUserId, scheduledAt) {
     const post = await Post.findOne({ _id: postId, linkedinUserId, status: 'SCHEDULED' });
     if (!post) throw new Error('[Agent] Scheduled post not found.');
 
@@ -275,11 +245,7 @@ export class AgentService {
   }
 
   /** Updates the editable content/topic of a DRAFT or SCHEDULED post. */
-  static async updatePost(
-    postId: string,
-    linkedinUserId: string,
-    updates: { content?: string; topic?: string }
-  ): Promise<IPost> {
+  static async updatePost(postId, linkedinUserId, updates) {
     const post = await Post.findOne({ _id: postId, linkedinUserId });
     if (!post) throw new Error('[Agent] Post not found.');
     if (post.status === 'PUBLISHED') throw new Error('[Agent] Cannot edit a published post.');
@@ -291,7 +257,7 @@ export class AgentService {
   }
 
   /** Cancels a SCHEDULED post (marks back to DRAFT). */
-  static async cancelSchedule(postId: string, linkedinUserId: string): Promise<IPost> {
+  static async cancelSchedule(postId, linkedinUserId) {
     const post = await Post.findOne({ _id: postId, linkedinUserId, status: 'SCHEDULED' });
     if (!post) throw new Error('[Agent] Scheduled post not found.');
 
@@ -302,7 +268,7 @@ export class AgentService {
   }
 
   /** Permanently deletes a DRAFT or FAILED post. */
-  static async deletePost(postId: string, linkedinUserId: string): Promise<void> {
+  static async deletePost(postId, linkedinUserId) {
     const post = await Post.findOne({ _id: postId, linkedinUserId });
     if (!post) throw new Error('[Agent] Post not found.');
     if (post.status === 'PUBLISHED' || post.status === 'SCHEDULED') {
@@ -316,7 +282,7 @@ export class AgentService {
    * AI-researched trending software-engineering topics.
    * Tavily web search + Gemini distillation. Cached for 6h.
    */
-  static async getTrendingTopics(force = false): Promise<TrendingTopic[]> {
+  static async getTrendingTopics(force = false) {
     if (!force && trendingCache && Date.now() - trendingCache.fetchedAt < TRENDING_TTL_MS) {
       return trendingCache.topics;
     }
@@ -339,7 +305,7 @@ export class AgentService {
       const text = llmText(response.content).trim();
       // Strip accidental code fences if the model added any
       const jsonStr = text.replace(/^```(?:json)?/i, '').replace(/```$/, '').trim();
-      const parsed = JSON.parse(jsonStr) as TrendingTopic[];
+      const parsed = JSON.parse(jsonStr);
 
       const topics = parsed
         .filter((t) => t && typeof t.title === 'string')
@@ -349,7 +315,7 @@ export class AgentService {
       trendingCache = { topics, fetchedAt: Date.now() };
       console.log(`[Agent] Trending topics refreshed (${topics.length}).`);
       return topics;
-    } catch (err: unknown) {
+    } catch (err) {
       const message = err instanceof Error ? err.message : 'Unknown error';
       console.error(`[Agent] Trending fetch failed: ${message}`);
       if (trendingCache) return trendingCache.topics; // serve stale on error
@@ -361,7 +327,7 @@ export class AgentService {
    * Full autonomous pipeline for cron: generate draft then publish immediately.
    * Used by the GitHub Actions cron route.
    */
-  static async runPipeline(topic: string, linkedinUserId: string, scheduledAt?: Date): Promise<IPost> {
+  static async runPipeline(topic, linkedinUserId, scheduledAt) {
     const post = await AgentService.generateDraft({ linkedinUserId, mode: 'cron', topic });
 
     if (scheduledAt) {
@@ -372,7 +338,9 @@ export class AgentService {
       return await AgentService.publishPost(String(post._id), linkedinUserId);
     } catch {
       // publishPost already marked FAILED + logged; return the latest doc
-      return (await Post.findById(post._id)) as IPost;
+      return await Post.findById(post._id);
     }
   }
 }
+
+module.exports = { applyLinkedInFormatting, AgentService };

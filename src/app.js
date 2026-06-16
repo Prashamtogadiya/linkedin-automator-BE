@@ -1,9 +1,9 @@
-import 'dotenv/config';
-import express, { Request, Response, NextFunction } from 'express';
-import cors from 'cors';
-import cookieParser from 'cookie-parser';
-import authRoutes from './routes/auth.routes';
-import agentRoutes from './routes/agent.routes';
+require('dotenv/config');
+const express = require('express');
+const cors = require('cors');
+const cookieParser = require('cookie-parser');
+const authRoutes = require('./routes/auth.routes');
+const agentRoutes = require('./routes/agent.routes');
 
 const app = express();
 
@@ -16,7 +16,7 @@ app.use(
   cors({
     origin: frontendUrl,
     credentials: true,
-    methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
     allowedHeaders: ['Content-Type', 'Authorization', 'x-register-secret'],
   })
 );
@@ -28,7 +28,7 @@ app.use(cookieParser());
 // ---------------------------------------------------------------------------
 // Health check
 // ---------------------------------------------------------------------------
-app.get('/health', (_req: Request, res: Response) => {
+app.get('/health', (_req, res) => {
   res.status(200).json({
     status: 'ok',
     timestamp: new Date().toISOString(),
@@ -44,7 +44,7 @@ app.use('/api/agent', agentRoutes);
 // ---------------------------------------------------------------------------
 // 404 handler
 // ---------------------------------------------------------------------------
-app.use((_req: Request, res: Response) => {
+app.use((_req, res) => {
   res.status(404).json({
     success: false,
     message: 'Route not found.',
@@ -54,7 +54,7 @@ app.use((_req: Request, res: Response) => {
 // ---------------------------------------------------------------------------
 // Global error handler
 // ---------------------------------------------------------------------------
-app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
+app.use((err, _req, res, _next) => {
   console.error(`[Server] Unhandled error: ${err.message}`);
   console.error(err.stack);
 
@@ -65,4 +65,4 @@ app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
   });
 });
 
-export default app;
+module.exports = app;
