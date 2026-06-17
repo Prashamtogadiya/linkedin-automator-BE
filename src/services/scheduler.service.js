@@ -19,12 +19,15 @@ function startScheduler() {
 
       for (const post of duePosts) {
         try {
-          const linkedinPostId = await LinkedInService.publishPost(
+          const imageFileId = post.includeImage && post.imageGoogleDriveId ? post.imageGoogleDriveId : null;
+          const { linkedinPostId, imageUrn } = await LinkedInService.publishPost(
             applyLinkedInFormatting(post.content),
-            post.linkedinUserId
+            post.linkedinUserId,
+            imageFileId
           );
           post.status = 'PUBLISHED';
           post.linkedinPostId = linkedinPostId;
+          if (imageUrn) post.linkedinImageUrn = imageUrn;
           await post.save();
           console.log(`[Scheduler] Published post ${post._id} for user ${post.linkedinUserId}.`);
         } catch (err) {

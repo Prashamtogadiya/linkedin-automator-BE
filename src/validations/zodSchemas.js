@@ -19,6 +19,7 @@ const generateSchema = z
 
 const publishSchema = z.object({
   content: z.string().max(5000).optional(),
+  includeImage: z.boolean().optional(),
 });
 
 const scheduleSchema = z.object({
@@ -37,6 +38,7 @@ const rescheduleSchema = z.object({
 const updatePostSchema = z.object({
   content: z.string().max(5000).optional(),
   topic: z.string().max(500).optional(),
+  includeImage: z.boolean().optional(),
 });
 
 const cronTriggerSchema = z.object({

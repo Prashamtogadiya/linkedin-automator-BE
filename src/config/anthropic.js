@@ -55,23 +55,37 @@ class RetryableChatAnthropic {
   }
 }
 
+// Models that reject sampling params (temperature/top_p/top_k) — sending any
+// returns a 400. Opus 4.7+ and Fable 5 fall in this group.
+const NO_SAMPLING_PARAM_MODELS = new Set(['claude-opus-4-8', 'claude-opus-4-7', 'claude-fable-5']);
+
 /**
- * Returns a RetryableChatAnthropic instance backed by claude-sonnet-4-5.
+ * Returns a RetryableChatAnthropic instance.
  * Reads ANTHROPIC_API_KEY from environment variables.
+ * Accepts optional overrides: { temperature, maxTokens, model }.
+ * Automatically omits `temperature` for models that reject sampling params.
  */
-const getAnthropicLLM = () => {
+const getAnthropicLLM = (options = {}) => {
   const apiKey = process.env.ANTHROPIC_API_KEY;
 
   if (!apiKey) {
     throw new Error('[Anthropic] ANTHROPIC_API_KEY is not defined in environment variables.');
   }
 
-  const llm = new ChatAnthropic({
-    model: 'claude-sonnet-4-5',
-    temperature: 0.4,
+  const model = options.model ?? 'claude-sonnet-4-5';
+
+  const config = {
+    model,
     apiKey,
-    maxTokens: 4096,
-  });
+    maxTokens: options.maxTokens ?? 4096,
+  };
+
+  // Only set temperature when the model accepts it (Opus 4.7+/Fable 5 400 on it).
+  if (!NO_SAMPLING_PARAM_MODELS.has(model)) {
+    config.temperature = options.temperature ?? 0.4;
+  }
+
+  const llm = new ChatAnthropic(config);
 
   return new RetryableChatAnthropic(llm);
 };

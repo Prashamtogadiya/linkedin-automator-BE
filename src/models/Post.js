@@ -47,6 +47,11 @@ const PostSchema = new Schema(
     errorMessage: {
       type: String,
     },
+    imageGoogleDriveId: { type: String, default: null },
+    imageGoogleDriveUrl: { type: String, default: null },
+    imagePrompt: { type: String, default: null },
+    includeImage: { type: Boolean, default: false },
+    linkedinImageUrn: { type: String, default: null },
   },
   {
     timestamps: true,

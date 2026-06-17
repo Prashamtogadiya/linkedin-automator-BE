@@ -1,5 +1,6 @@
 const { AgentService } = require('../services/agent.service');
 const { Post } = require('../models/Post');
+const { uploadImage, downloadImage } = require('../services/googleDrive.service');
 const {
   generateSchema,
   publishSchema,
@@ -79,10 +80,83 @@ const publish = async (req, res) => {
   try {
     const linkedinUserId = getLinkedInUserId(req);
     const parsed = publishSchema.parse(req.body);
-    const post = await AgentService.publishPost(String(req.params.postId), linkedinUserId, parsed.content);
+    const post = await AgentService.publishPost(
+      String(req.params.postId),
+      linkedinUserId,
+      parsed.content,
+      parsed.includeImage
+    );
     res.status(200).json({ success: true, message: 'Post published.', data: post.toObject() });
   } catch (error) {
     handleError(res, error, 'publish');
+  }
+};
+
+// In-memory cache so repeat loads of the same image don't re-hit the Drive API.
+// fileId → { buffer, mimeType }. Bounded to avoid unbounded growth.
+const imageCache = new Map();
+const IMAGE_CACHE_MAX = 200;
+
+/**
+ * GET /api/agent/image/:fileId — public image proxy.
+ * Streams a Drive image via the authenticated API (not the rate-limited lh3
+ * hotlink) with long-lived cache headers so browsers/CDN serve repeats.
+ */
+const serveImage = async (req, res) => {
+  try {
+    const fileId = String(req.params.fileId);
+
+    let entry = imageCache.get(fileId);
+    if (!entry) {
+      entry = await downloadImage(fileId);
+      if (imageCache.size >= IMAGE_CACHE_MAX) {
+        imageCache.delete(imageCache.keys().next().value); // evict oldest
+      }
+      imageCache.set(fileId, entry);
+    }
+
+    // Drive file IDs are immutable + content never changes → cache hard.
+    res.set('Cache-Control', 'public, max-age=31536000, immutable');
+    res.set('Content-Type', entry.mimeType);
+    res.send(entry.buffer);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Unknown error';
+    console.error(`[Agent Controller] serveImage failed: ${message}`);
+    res.status(404).json({ success: false, message: 'Image not found.' });
+  }
+};
+
+/** POST /api/agent/:postId/regenerate-image — re-run stages 6+7, replace stored image. */
+const regenerateImage = async (req, res) => {
+  try {
+    const linkedinUserId = getLinkedInUserId(req);
+    const post = await Post.findOne({ _id: String(req.params.postId), linkedinUserId });
+    if (!post) {
+      res.status(404).json({ success: false, message: 'Post not found.' });
+      return;
+    }
+    if (!post.content) {
+      res.status(400).json({ success: false, message: 'Post has no content to generate an image for.' });
+      return;
+    }
+
+    const firstParagraph = post.content.split('\n\n')[0] ?? post.content.slice(0, 300);
+    const { imagePrompt, buffer, ext, mimeType } = await AgentService.generatePostImage(post.topic, firstParagraph);
+    const { fileId, viewUrl } = await uploadImage(buffer, `post-${post._id}-${Date.now()}.${ext}`, mimeType);
+
+    post.imageGoogleDriveId = fileId;
+    post.imageGoogleDriveUrl = viewUrl;
+    post.imagePrompt = imagePrompt;
+    post.includeImage = true;
+    await post.save();
+
+    res.status(200).json({
+      success: true,
+      message: 'Image regenerated.',
+      data: { imageGoogleDriveId: fileId, imageGoogleDriveUrl: viewUrl, imagePrompt },
+    });
+  } catch (error) {
+    handleError(res, error, 'regenerateImage');
   }
 };
 
@@ -209,4 +283,6 @@ module.exports = {
   getHistory,
   getQueue,
   cronTrigger,
+  regenerateImage,
+  serveImage,
 };

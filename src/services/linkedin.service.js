@@ -1,6 +1,7 @@
 const axios = require('axios');
 const { Token } = require('../models/Token');
 const { encrypt, decrypt } = require('../utils/encryption');
+const { downloadImage } = require('./googleDrive.service');
 
 class LinkedInService {
   /**
@@ -110,27 +111,20 @@ class LinkedInService {
     }
   }
 
-  static async publishPost(content, linkedinUserId) {
-    const accessToken = await LinkedInService.refreshAccessToken(linkedinUserId);
-
+  /**
+   * Uploads a Drive-stored image to LinkedIn via the 2-step
+   * initializeUpload → PUT binary flow. Pulls the bytes through the
+   * authenticated Drive API (not the rate-limited public hotlink).
+   * Returns the LinkedIn image URN (e.g. "urn:li:image:C5522AQH...").
+   */
+  static async uploadImageToLinkedIn(fileId, linkedinUserId, accessToken) {
     const tokenDoc = await Token.findOne({ linkedinUserId });
-    if (!tokenDoc) {
-      throw new Error('[LinkedIn] No stored token found for user. Cannot publish.');
-    }
+    if (!tokenDoc) throw new Error('[LinkedIn] No stored token found for user.');
 
-    const response = await axios.post(
-      'https://api.linkedin.com/rest/posts',
-      {
-        author: tokenDoc.linkedInPersonUrn,
-        lifecycleState: 'PUBLISHED',
-        visibility: 'PUBLIC',
-        commentary: content,
-        distribution: {
-          feedDistribution: 'MAIN_FEED',
-          targetEntities: [],
-          thirdPartyDistributionChannels: [],
-        },
-      },
+    // Step 1: Initialize upload
+    const initResponse = await axios.post(
+      'https://api.linkedin.com/rest/images?action=initializeUpload',
+      { initializeUploadRequest: { owner: tokenDoc.linkedInPersonUrn } },
       {
         headers: {
           Authorization: `Bearer ${accessToken}`,
@@ -141,9 +135,67 @@ class LinkedInService {
       }
     );
 
-    const postId = response.headers['x-restli-id'] || '';
-    console.log(`[LinkedIn] Post published for user ${linkedinUserId}. Post ID: ${postId}`);
-    return postId;
+    const { uploadUrl, image: imageUrn } = initResponse.data.value;
+
+    // Step 2: Pull bytes via authenticated Drive API, PUT to LinkedIn's pre-signed URL
+    const { buffer } = await downloadImage(fileId);
+    await axios.put(uploadUrl, buffer, {
+      headers: { 'Content-Type': 'application/octet-stream' },
+    });
+
+    console.log(`[LinkedIn] Image uploaded. URN: ${imageUrn}`);
+    return imageUrn;
+  }
+
+  static async publishPost(content, linkedinUserId, imageFileId = null) {
+    const accessToken = await LinkedInService.refreshAccessToken(linkedinUserId);
+
+    const tokenDoc = await Token.findOne({ linkedinUserId });
+    if (!tokenDoc) {
+      throw new Error('[LinkedIn] No stored token found for user. Cannot publish.');
+    }
+
+    let imageUrn = null;
+    if (imageFileId) {
+      try {
+        imageUrn = await LinkedInService.uploadImageToLinkedIn(imageFileId, linkedinUserId, accessToken);
+      } catch (err) {
+        console.warn(`[LinkedIn] Image upload failed, publishing text-only: ${err.message}`);
+      }
+    }
+
+    const body = {
+      author: tokenDoc.linkedInPersonUrn,
+      lifecycleState: 'PUBLISHED',
+      visibility: 'PUBLIC',
+      commentary: content,
+      distribution: {
+        feedDistribution: 'MAIN_FEED',
+        targetEntities: [],
+        thirdPartyDistributionChannels: [],
+      },
+    };
+
+    if (imageUrn) {
+      body.content = { media: { id: imageUrn } };
+    }
+
+    const response = await axios.post(
+      'https://api.linkedin.com/rest/posts',
+      body,
+      {
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'Content-Type': 'application/json',
+          'LinkedIn-Version': '202605',
+          'X-Restli-Protocol-Version': '2.0.0',
+        },
+      }
+    );
+
+    const linkedinPostId = response.headers['x-restli-id'] || '';
+    console.log(`[LinkedIn] Post published for user ${linkedinUserId}. Post ID: ${linkedinPostId}`);
+    return { linkedinPostId, imageUrn };
   }
 }
 

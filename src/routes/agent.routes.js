@@ -11,6 +11,8 @@ const {
   getHistory,
   getQueue,
   cronTrigger,
+  regenerateImage,
+  serveImage,
 } = require('../controllers/agent.controller');
 const { requireAuth, requireLinkedIn } = require('../middleware/auth');
 
@@ -18,6 +20,9 @@ const router = Router();
 
 // Public cron trigger (secret-protected inside the handler)
 router.post('/cron', cronTrigger);
+
+// Public image proxy — <img> tags can't send auth headers; images are already public.
+router.get('/image/:fileId', serveImage);
 
 // Auth-only (no LinkedIn required)
 router.get('/trending', requireAuth, getTrending);
@@ -28,6 +33,7 @@ router.get('/history', requireAuth, requireLinkedIn, getHistory);
 router.get('/queue', requireAuth, requireLinkedIn, getQueue);
 
 router.post('/:postId/publish', requireAuth, requireLinkedIn, publish);
+router.post('/:postId/regenerate-image', requireAuth, requireLinkedIn, regenerateImage);
 router.post('/:postId/schedule', requireAuth, requireLinkedIn, schedule);
 router.patch('/:postId/reschedule', requireAuth, requireLinkedIn, reschedule);
 router.patch('/:postId', requireAuth, requireLinkedIn, updatePost);

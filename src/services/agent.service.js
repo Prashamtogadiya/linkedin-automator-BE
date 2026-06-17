@@ -2,17 +2,55 @@ const axios = require('axios');
 const { SystemMessage, HumanMessage } = require('@langchain/core/messages');
 const { Post } = require('../models/Post');
 const { getAnthropicLLM } = require('../config/anthropic');
+const { Resvg } = require('@resvg/resvg-js');
 const {
   WRITER_SYSTEM_PROMPT,
   CRITIC_SYSTEM_PROMPT,
   HUMANIZER_SYSTEM_PROMPT,
   HASHTAG_SYSTEM_PROMPT,
   TRENDING_SYSTEM_PROMPT,
+  IMAGE_PROMPT_SYSTEM_PROMPT,
+  SVG_INFOGRAPHIC_SYSTEM_PROMPT,
 } = require('../constants/systemPrompts');
 const { LinkedInService } = require('./linkedin.service');
+const { generateImage } = require('./huggingface.service');
+const { uploadImage } = require('./googleDrive.service');
 
 function llmText(content) {
   return typeof content === 'string' ? content : String(content);
+}
+
+/**
+ * Calls the Anthropic Messages API directly (bypassing LangChain) so we have
+ * full control over the request body. LangChain's ChatAnthropic injects a
+ * `top_p: -1` sentinel that newer models (Opus 4.8, Sonnet 4.6) reject with a
+ * 400 — calling the REST API ourselves avoids that and unlocks Opus 4.8.
+ * No sampling params are sent (Opus 4.7+/Fable reject them).
+ */
+async function anthropicDirect({ model, system, user, maxTokens = 8192 }) {
+  const apiKey = process.env.ANTHROPIC_API_KEY;
+  if (!apiKey) throw new Error('[Anthropic] ANTHROPIC_API_KEY is not defined.');
+
+  const response = await axios.post(
+    'https://api.anthropic.com/v1/messages',
+    {
+      model,
+      max_tokens: maxTokens,
+      system,
+      messages: [{ role: 'user', content: user }],
+    },
+    {
+      headers: {
+        'x-api-key': apiKey,
+        'anthropic-version': '2023-06-01',
+        'content-type': 'application/json',
+      },
+      timeout: 120000,
+    }
+  );
+
+  const blocks = response.data?.content ?? [];
+  return blocks.map((b) => (b.type === 'text' ? b.text : '')).join('');
 }
 
 // LinkedIn has no native markdown — convert *asterisk* bold markers to Unicode
@@ -179,11 +217,30 @@ class AgentService {
     await post.save();
     console.log(`[Agent] Draft ready (write→critic→humanize→hashtag). Post ID: ${post._id}`);
 
+    // Stage 6+7: Image generation (optional — skipped gracefully if Drive not configured).
+    // Primary image path is the Claude→SVG infographic (no HF needed); HF/Pollinations
+    // is only a fallback. So we gate only on Drive credentials being present.
+    if (process.env.GOOGLE_DRIVE_CLIENT_ID) {
+      try {
+        const firstParagraph = finalContent.split('\n\n')[0] ?? finalContent.slice(0, 300);
+        const { imagePrompt, buffer, ext, mimeType } = await AgentService.generatePostImage(topic, firstParagraph);
+        const { fileId, viewUrl } = await uploadImage(buffer, `post-${post._id}.${ext}`, mimeType);
+        post.imageGoogleDriveId = fileId;
+        post.imageGoogleDriveUrl = viewUrl;
+        post.imagePrompt = imagePrompt;
+        post.includeImage = true;
+        await post.save();
+        console.log(`[Agent] Image generated and uploaded to Drive. File: ${fileId}`);
+      } catch (err) {
+        console.warn(`[Agent] Image generation skipped: ${err.message}`);
+      }
+    }
+
     return post;
   }
 
   /** Publishes an existing DRAFT/SCHEDULED post immediately. Optionally updates content first. */
-  static async publishPost(postId, linkedinUserId, content) {
+  static async publishPost(postId, linkedinUserId, content, includeImage) {
     const post = await Post.findOne({ _id: postId, linkedinUserId });
     if (!post) throw new Error('[Agent] Post not found.');
 
@@ -192,13 +249,19 @@ class AgentService {
     }
     if (!post.content) throw new Error('[Agent] Post has no content to publish.');
 
+    // Allow caller to explicitly override includeImage; otherwise use stored value
+    if (typeof includeImage === 'boolean') post.includeImage = includeImage;
+
     try {
-      // Always run formatting at publish time — this is the authoritative last step.
-      // Ensures bold (*text* → Unicode), backtick stripping, and parenthesis
-      // substitution are applied even when content was edited after generation.
-      const linkedinPostId = await LinkedInService.publishPost(applyLinkedInFormatting(post.content), linkedinUserId);
+      const imageFileId = post.includeImage && post.imageGoogleDriveId ? post.imageGoogleDriveId : null;
+      const { linkedinPostId, imageUrn } = await LinkedInService.publishPost(
+        applyLinkedInFormatting(post.content),
+        linkedinUserId,
+        imageFileId
+      );
       post.status = 'PUBLISHED';
       post.linkedinPostId = linkedinPostId;
+      if (imageUrn) post.linkedinImageUrn = imageUrn;
       post.scheduledAt = undefined;
       post.errorMessage = '';
       await post.save();
@@ -252,6 +315,7 @@ class AgentService {
 
     if (typeof updates.content === 'string') post.content = updates.content;
     if (typeof updates.topic === 'string') post.topic = updates.topic;
+    if (typeof updates.includeImage === 'boolean') post.includeImage = updates.includeImage;
     await post.save();
     return post;
   }
@@ -276,6 +340,60 @@ class AgentService {
     }
     await Post.deleteOne({ _id: postId });
     console.log(`[Agent] Post ${postId} deleted.`);
+  }
+
+  /**
+   * Generates a topic-accurate explanatory cover image.
+   * Primary path: Claude writes an SVG infographic (real labels, diagram, flow) →
+   * rasterized to PNG. This produces accurate, readable, on-topic visuals.
+   * Fallback: diffusion model (FLUX/Pollinations) abstract art if SVG fails.
+   * Returns { imagePrompt, buffer, ext, mimeType }.
+   */
+  static async generatePostImage(topic, firstParagraph) {
+    // Primary: rich SVG infographic — needs a large output budget and a bit more
+    // creativity, so use a dedicated high-token LLM instance.
+    try {
+      // Opus 4.8 = strongest design/layout reasoning → best infographics.
+      // Called via direct REST (not LangChain) to avoid the top_p sentinel 400.
+      let svg = (
+        await anthropicDirect({
+          model: 'claude-opus-4-8',
+          system: SVG_INFOGRAPHIC_SYSTEM_PROMPT,
+          user: `Topic: ${topic}\n\nFirst paragraph: ${firstParagraph}`,
+          maxTokens: 8192,
+        })
+      ).trim();
+
+      // Strip accidental code fences / leading prose; keep only the <svg>...</svg>
+      const match = svg.match(/<svg[\s\S]*<\/svg>/i);
+      if (!match) throw new Error('Model did not return valid SVG.');
+      svg = match[0];
+
+      // Render at 2x the 1200-wide canvas for crisp, retina-quality text.
+      const resvg = new Resvg(svg, {
+        fitTo: { mode: 'width', value: 2400 },
+        background: '#0b1220',
+      });
+      const pngData = resvg.render();
+      const buffer = pngData.asPng();
+
+      console.log('[Agent] SVG infographic rendered to PNG.');
+      return { imagePrompt: svg, buffer, ext: 'png', mimeType: 'image/png' };
+    } catch (err) {
+      console.warn(`[Agent] SVG infographic failed (${err.message}). Falling back to diffusion model.`);
+    }
+
+    // Fallback: abstract diffusion art
+    const llm = getAnthropicLLM();
+    const promptResponse = await llm.invoke([
+      new SystemMessage(IMAGE_PROMPT_SYSTEM_PROMPT),
+      new HumanMessage(`Topic: ${topic}\n\nFirst paragraph: ${firstParagraph}`),
+    ]);
+    const imagePrompt = llmText(promptResponse.content).trim();
+    console.log(`[Agent] Image prompt: ${imagePrompt}`);
+
+    const { buffer, ext, mimeType } = await generateImage(imagePrompt);
+    return { imagePrompt, buffer, ext, mimeType };
   }
 
   /**
