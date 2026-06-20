@@ -1,6 +1,7 @@
 const axios = require('axios');
 const { SystemMessage, HumanMessage } = require('@langchain/core/messages');
 const { Post } = require('../models/Post');
+const { TrendingCache } = require('../models/TrendingCache');
 const { getAnthropicLLM } = require('../config/anthropic');
 const { Resvg } = require('@resvg/resvg-js');
 const {
@@ -16,9 +17,70 @@ const {
 const { LinkedInService } = require('./linkedin.service');
 const { generateImage } = require('./huggingface.service');
 const { uploadImage } = require('./googleDrive.service');
+const CreditService = require('./credit.service');
 
 function llmText(content) {
-  return typeof content === 'string' ? content : String(content);
+  if (typeof content === 'string') return content;
+  // LangChain may return content as an array of blocks ({ type, text }) — join
+  // the text parts instead of String()-ing to "[object Object]".
+  if (Array.isArray(content)) {
+    return content.map((b) => (typeof b === 'string' ? b : b?.text ?? '')).join('');
+  }
+  return String(content ?? '');
+}
+
+/**
+ * Robustly extracts the trending-topics JSON array from raw model output.
+ * Tolerates code fences, leading prose, and malformed/empty responses — never
+ * throws (returns [] so the caller can fall back to cache). Fixes the
+ * "Unexpected end of JSON input" crash from JSON.parse on a bad/empty string.
+ */
+function parseTrendingTopics(text) {
+  if (!text) return [];
+  let candidate = text.trim();
+
+  // Strip code fences if the model wrapped output despite instructions.
+  const fenced = candidate.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  if (fenced) candidate = fenced[1].trim();
+
+  // Accept either a bare JSON array or an object that wraps the array.
+  const arrMatch = candidate.match(/\[[\s\S]*\]/);
+  const objMatch = candidate.match(/\{[\s\S]*\}/);
+  const blob = arrMatch ? arrMatch[0] : objMatch ? objMatch[0] : null;
+  if (!blob) return [];
+
+  let parsed;
+  try {
+    parsed = JSON.parse(blob);
+  } catch {
+    return [];
+  }
+
+  // Unwrap { topics: [...] } / { items: [...] } etc. into the array.
+  let items = Array.isArray(parsed)
+    ? parsed
+    : parsed && typeof parsed === 'object'
+      ? parsed.topics || parsed.items || parsed.trends || parsed.data || []
+      : [];
+  if (!Array.isArray(items)) return [];
+
+  // Tolerate key aliases the model sometimes emits instead of title/angle.
+  const pickTitle = (t) => t.title ?? t.topic ?? t.headline ?? t.name ?? t.heading;
+  const pickAngle = (t) => t.angle ?? t.take ?? t.perspective ?? t.hook ?? t.summary ?? '';
+
+  return items
+    .map((t) => {
+      if (typeof t === 'string') return t.trim() ? { title: t.trim(), angle: '' } : null;
+      if (t && typeof t === 'object') {
+        const title = pickTitle(t);
+        if (typeof title === 'string' && title.trim()) {
+          return { title: String(title).trim(), angle: String(pickAngle(t) ?? '').trim() };
+        }
+      }
+      return null;
+    })
+    .filter(Boolean)
+    .slice(0, 5);
 }
 
 /**
@@ -51,7 +113,9 @@ async function anthropicDirect({ model, system, user, maxTokens = 8192 }) {
   );
 
   const blocks = response.data?.content ?? [];
-  return blocks.map((b) => (b.type === 'text' ? b.text : '')).join('');
+  const text = blocks.map((b) => (b.type === 'text' ? b.text : '')).join('');
+  // Return usage so the caller can price this call (no credit endpoint exists).
+  return { text, usage: response.data?.usage ?? {}, model: response.data?.model ?? model };
 }
 
 // LinkedIn has no native markdown — convert *asterisk* bold markers to Unicode
@@ -110,9 +174,36 @@ async function tavilySearch(query, maxResults = 5) {
   return response.data.results;
 }
 
-// In-memory cache for trending topics
-let trendingCache = null;
-const TRENDING_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours — one fetch per day, shared across all users
+// One trending fetch per day, shared across all users, persisted in Mongo.
+const TRENDING_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
+// After an empty/failed fetch, retry in 1h instead of locking a fallback for 24h.
+const TRENDING_SOFT_RETRY_MS = 60 * 60 * 1000;
+
+// Evergreen fallback so the topic picker is never empty when web research is
+// thin or the model returns nothing parseable. Served (and soft-cached) only on
+// failure — a successful fetch always overwrites it.
+const FALLBACK_TRENDING = [
+  {
+    title: 'AI coding agents move into the IDE loop',
+    angle: 'Inline agents now edit across files — the bottleneck shifts from writing code to validating machine-written diffs.',
+  },
+  {
+    title: 'Long-context + tools erode naive RAG',
+    angle: 'With million-token windows, dumping context and letting the model call tools often beats a brittle retrieval pipeline.',
+  },
+  {
+    title: 'Postgres as the default everything-store',
+    angle: 'Queues, vectors, JSON and search via extensions — reaching for a new datastore is now the harder call to justify.',
+  },
+  {
+    title: 'Type-safe RPC over hand-written REST',
+    angle: 'End-to-end typed contracts are eroding the case for a separate REST layer in greenfield TypeScript products.',
+  },
+  {
+    title: 'Supply-chain security shifts to the lockfile',
+    angle: 'Provenance, SBOMs and pinned hashes are table stakes after another wave of npm/PyPI package compromises.',
+  },
+];
 
 class AgentService {
   /**
@@ -152,6 +243,17 @@ class AgentService {
 
     const llm = getAnthropicLLM();
 
+    // Track Anthropic spend for this post (sum of every LLM call below + image).
+    let postCostUsd = 0;
+    let postInputTokens = 0;
+    let postOutputTokens = 0;
+    const track = async (resp) => {
+      const c = await CreditService.recordLangChain(llm.model, resp);
+      postCostUsd += c.cost;
+      postInputTokens += c.input;
+      postOutputTokens += c.output;
+    };
+
     // Step 2: Writer
     const typeHint = postType ? `\n\nDesired post style: ${postType}.` : '';
     const briefHint = brief ? `\n\nAuthor's brief / angle to honor: ${brief}` : '';
@@ -162,6 +264,7 @@ class AgentService {
         `Research data on "${topic}":\n\n${rawResearch}${typeHint}${briefHint}\n\nWrite a LinkedIn post based on this research.`
       ),
     ]);
+    await track(writerResponse);
     const draft = llmText(writerResponse.content);
 
     // Step 3: Critic
@@ -171,6 +274,7 @@ class AgentService {
         `Here is the draft LinkedIn post to audit and polish:\n\n${draft}\n\nOriginal research data for fact-checking:\n\n${rawResearch}`
       ),
     ]);
+    await track(criticResponse);
     const polished = llmText(criticResponse.content);
 
     // Step 4: Humanizer
@@ -178,6 +282,7 @@ class AgentService {
       new SystemMessage(HUMANIZER_SYSTEM_PROMPT),
       new HumanMessage(`Polish the voice of this post — keep ALL formatting (bullets, bold, blank lines) exactly as-is, only improve naturalness of language:\n\n${polished}`),
     ]);
+    await track(humanizerResponse);
     const humanizedRaw = llmText(humanizerResponse.content);
     const finalContent = applyLinkedInFormatting(humanizedRaw);
 
@@ -186,6 +291,7 @@ class AgentService {
       new SystemMessage(HASHTAG_SYSTEM_PROMPT),
       new HumanMessage(`Generate 5 LinkedIn hashtags for this post:\n\n${humanizedRaw}`),
     ]);
+    await track(hashtagResponse);
     let hashtags = [];
     const hashtagText = llmText(hashtagResponse.content).trim();
     console.log('[Agent] Raw hashtag response:', hashtagText);
@@ -224,7 +330,11 @@ class AgentService {
     if (generateImage && process.env.GOOGLE_DRIVE_CLIENT_ID) {
       try {
         const firstParagraph = finalContent.split('\n\n')[0] ?? finalContent.slice(0, 300);
-        const { imagePrompt, buffer, ext, mimeType } = await AgentService.generatePostImage(topic, firstParagraph, colorTheme, brandHandle);
+        const { imagePrompt, buffer, ext, mimeType, costUsd = 0, inputTokens = 0, outputTokens = 0 } =
+          await AgentService.generatePostImage(topic, firstParagraph, colorTheme, brandHandle);
+        postCostUsd += costUsd;
+        postInputTokens += inputTokens;
+        postOutputTokens += outputTokens;
         const { fileId, viewUrl } = await uploadImage(buffer, `post-${post._id}.${ext}`, mimeType);
         post.imageGoogleDriveId = fileId;
         post.imageGoogleDriveUrl = viewUrl;
@@ -236,6 +346,17 @@ class AgentService {
         console.warn(`[Agent] Image generation skipped: ${err.message}`);
       }
     }
+
+    // Persist this post's Anthropic spend + fold one post into the shared ledger.
+    post.aiCostUsd = postCostUsd;
+    post.aiInputTokens = postInputTokens;
+    post.aiOutputTokens = postOutputTokens;
+    await post.save();
+    await CreditService.incrementPosts(1);
+    console.log(
+      `[Agent] Post ${post._id} AI cost: $${postCostUsd.toFixed(4)} ` +
+        `(${postInputTokens} in / ${postOutputTokens} out tokens).`
+    );
 
     return post;
   }
@@ -353,6 +474,11 @@ class AgentService {
   static async generatePostImage(topic, firstParagraph, colorTheme = 'dark_tech', brandHandle = null) {
     const theme = COLOR_THEMES[colorTheme] || COLOR_THEMES.dark_tech;
 
+    // Accumulate Anthropic spend across whichever image path(s) run.
+    let imgCostUsd = 0;
+    let imgInputTokens = 0;
+    let imgOutputTokens = 0;
+
     // Primary: rich SVG infographic — needs a large output budget and a bit more
     // creativity, so use a dedicated high-token LLM instance.
     try {
@@ -362,14 +488,17 @@ class AgentService {
         ? `Corner handle: "${brandHandle}"`
         : 'Corner handle: none — omit the brand chip entirely, do not invent one';
 
-      let svg = (
-        await anthropicDirect({
-          model: 'claude-opus-4-8',
-          system: getSvgInfographicPrompt(colorTheme),
-          user: `Topic: ${topic}\n\nFirst paragraph: ${firstParagraph}\n\n${cornerHandleLine}`,
-          maxTokens: 8192,
-        })
-      ).trim();
+      const svgResult = await anthropicDirect({
+        model: 'claude-opus-4-8',
+        system: getSvgInfographicPrompt(colorTheme),
+        user: `Topic: ${topic}\n\nFirst paragraph: ${firstParagraph}\n\n${cornerHandleLine}`,
+        maxTokens: 8192,
+      });
+      const svgCost = await CreditService.recordUsage(svgResult.model, svgResult.usage);
+      imgCostUsd += svgCost.cost;
+      imgInputTokens += svgCost.input;
+      imgOutputTokens += svgCost.output;
+      let svg = svgResult.text.trim();
 
       // Strip accidental code fences / leading prose; keep only the <svg>...</svg>
       const match = svg.match(/<svg[\s\S]*<\/svg>/i);
@@ -386,7 +515,15 @@ class AgentService {
       const buffer = pngData.asPng();
 
       console.log(`[Agent] SVG infographic rendered (theme: ${theme.name}).`);
-      return { imagePrompt: svg, buffer, ext: 'png', mimeType: 'image/png' };
+      return {
+        imagePrompt: svg,
+        buffer,
+        ext: 'png',
+        mimeType: 'image/png',
+        costUsd: imgCostUsd,
+        inputTokens: imgInputTokens,
+        outputTokens: imgOutputTokens,
+      };
     } catch (err) {
       console.warn(`[Agent] SVG infographic failed (${err.message}). Falling back to diffusion model.`);
     }
@@ -397,28 +534,58 @@ class AgentService {
       new SystemMessage(IMAGE_PROMPT_SYSTEM_PROMPT),
       new HumanMessage(`Topic: ${topic}\n\nFirst paragraph: ${firstParagraph}`),
     ]);
+    const promptCost = await CreditService.recordLangChain(llm.model, promptResponse);
+    imgCostUsd += promptCost.cost;
+    imgInputTokens += promptCost.input;
+    imgOutputTokens += promptCost.output;
     const imagePrompt = llmText(promptResponse.content).trim();
     console.log(`[Agent] Image prompt: ${imagePrompt}`);
 
     const { buffer, ext, mimeType } = await generateImage(imagePrompt);
-    return { imagePrompt, buffer, ext, mimeType };
+    return {
+      imagePrompt,
+      buffer,
+      ext,
+      mimeType,
+      costUsd: imgCostUsd,
+      inputTokens: imgInputTokens,
+      outputTokens: imgOutputTokens,
+    };
   }
 
   /**
    * AI-researched trending software-engineering topics.
-   * Tavily web search + Gemini distillation. Cached for 6h.
+   * Tavily web search → Claude distillation. Fetched at most once per 24h and
+   * cached in Mongo, so manual refreshes and server reboots inside the window
+   * serve the stored topics (no extra API spend). After 24h the next request
+   * refetches and overwrites; on fetch failure the last-known topics are served.
+   *
+   * Returns { topics, source, fetchedAt } so the UI can tell what it's showing:
+   *   - 'live'     → freshly fetched + parsed on this call
+   *   - 'cache'    → real topics from a previous fetch inside the 24h window
+   *   - 'fallback' → curated evergreen list (a real fetch/parse failed)
    */
-  static async getTrendingTopics(force = false) {
-    if (!force && trendingCache && Date.now() - trendingCache.fetchedAt < TRENDING_TTL_MS) {
-      return trendingCache.topics;
+  static async getTrendingTopics() {
+    const cached = await TrendingCache.findOne({ key: 'singleton' });
+    const isFresh =
+      cached?.fetchedAt && Date.now() - cached.fetchedAt.getTime() < TRENDING_TTL_MS;
+    if (isFresh) {
+      return {
+        topics: cached.topics,
+        source: cached.isFallback ? 'fallback' : 'cache',
+        fetchedAt: cached.fetchedAt,
+      };
     }
+
+    // Back-dated timestamp: serve now, but re-attempt in ~1h instead of a 24h lock.
+    const softRetryAt = new Date(Date.now() - (TRENDING_TTL_MS - TRENDING_SOFT_RETRY_MS));
 
     try {
       const results = await tavilySearch(
         'trending software engineering topics this week: new framework releases, AI dev tools, architecture, performance, security',
         6
       );
-      const rawResearch = results
+      const rawResearch = (results ?? [])
         .map((r, i) => `[Source ${i + 1}] ${r.title}\nURL: ${r.url}\n${r.content}`)
         .join('\n\n---\n\n');
 
@@ -427,25 +594,55 @@ class AgentService {
         new SystemMessage(TRENDING_SYSTEM_PROMPT),
         new HumanMessage(`Web research:\n\n${rawResearch}\n\nReturn the 5 trending topics as strict JSON.`),
       ]);
+      await CreditService.recordLangChain(llm.model, response);
 
-      const text = llmText(response.content).trim();
-      // Strip accidental code fences if the model added any
-      const jsonStr = text.replace(/^```(?:json)?/i, '').replace(/```$/, '').trim();
-      const parsed = JSON.parse(jsonStr);
+      const rawText = llmText(response.content).trim();
+      const topics = parseTrendingTopics(rawText);
 
-      const topics = parsed
-        .filter((t) => t && typeof t.title === 'string')
-        .slice(0, 5)
-        .map((t) => ({ title: String(t.title), angle: String(t.angle ?? '') }));
+      if (topics.length === 0) {
+        // Not a crash and not a credit problem — the API call succeeded but the
+        // output wasn't parseable (usually thin web research → the model, told
+        // not to invent, returns prose or []). Log what it actually said, serve
+        // a fallback so the UI isn't empty, and retry in ~1h (not a 24h lock).
+        console.warn(
+          `[Agent] Trending parse empty (tavily results: ${results?.length ?? 0}). ` +
+            `Model output: ${rawText ? rawText.slice(0, 300) : '(empty)'}`
+        );
+        // Keep real (non-fallback) cached topics if we have them — stale-but-real
+        // beats evergreen. Otherwise fall back to the curated list.
+        const hasRealCache = cached?.topics?.length && !cached.isFallback;
+        const topicsOut = hasRealCache ? cached.topics : FALLBACK_TRENDING;
+        await TrendingCache.updateOne(
+          { key: 'singleton' },
+          { $set: { topics: topicsOut, fetchedAt: softRetryAt, isFallback: !hasRealCache } },
+          { upsert: true }
+        );
+        return {
+          topics: topicsOut,
+          source: hasRealCache ? 'cache' : 'fallback',
+          fetchedAt: hasRealCache ? cached.fetchedAt : softRetryAt,
+        };
+      }
 
-      trendingCache = { topics, fetchedAt: Date.now() };
+      await TrendingCache.updateOne(
+        { key: 'singleton' },
+        { $set: { topics, fetchedAt: new Date(), isFallback: false } },
+        { upsert: true }
+      );
       console.log(`[Agent] Trending topics refreshed (${topics.length}).`);
-      return topics;
+      return { topics, source: 'live', fetchedAt: new Date() };
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Unknown error';
       console.error(`[Agent] Trending fetch failed: ${message}`);
-      if (trendingCache) return trendingCache.topics; // serve stale on error
-      return [];
+      // Serve last-known topics (even if stale), else curated fallback — never empty.
+      if (cached?.topics?.length) {
+        return {
+          topics: cached.topics,
+          source: cached.isFallback ? 'fallback' : 'cache',
+          fetchedAt: cached.fetchedAt ?? softRetryAt,
+        };
+      }
+      return { topics: FALLBACK_TRENDING, source: 'fallback', fetchedAt: softRetryAt };
     }
   }
 

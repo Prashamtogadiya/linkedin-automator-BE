@@ -87,7 +87,9 @@ const getAnthropicLLM = (options = {}) => {
 
   const llm = new ChatAnthropic(config);
 
-  return new RetryableChatAnthropic(llm);
+  const wrapped = new RetryableChatAnthropic(llm);
+  wrapped.model = model; // exposed so callers can price token usage per model
+  return wrapped;
 };
 
 module.exports = { RetryableChatAnthropic, getAnthropicLLM };

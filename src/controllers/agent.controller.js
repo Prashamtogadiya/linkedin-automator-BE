@@ -44,12 +44,11 @@ function futureDate(res, raw) {
   return date;
 }
 
-/** GET /api/agent/trending — AI-researched trending SWE topics. */
+/** GET /api/agent/trending — AI-researched trending SWE topics (cached 24h, shared). */
 const getTrending = async (req, res) => {
   try {
-    const force = req.query.refresh === 'true';
-    const topics = await AgentService.getTrendingTopics(force);
-    res.status(200).json({ success: true, data: topics });
+    const { topics, source, fetchedAt } = await AgentService.getTrendingTopics();
+    res.status(200).json({ success: true, data: topics, source, fetchedAt });
   } catch (error) {
     handleError(res, error, 'getTrending');
   }
@@ -146,7 +145,8 @@ const regenerateImage = async (req, res) => {
     const firstParagraph = post.content.split('\n\n')[0] ?? post.content.slice(0, 300);
     const colorTheme = req.body?.colorTheme || post.colorTheme || 'dark_tech';
     const brandHandle = req.body?.brandHandle !== undefined ? req.body.brandHandle : (post.brandHandle || null);
-    const { imagePrompt, buffer, ext, mimeType } = await AgentService.generatePostImage(post.topic, firstParagraph, colorTheme, brandHandle);
+    const { imagePrompt, buffer, ext, mimeType, costUsd = 0, inputTokens = 0, outputTokens = 0 } =
+      await AgentService.generatePostImage(post.topic, firstParagraph, colorTheme, brandHandle);
     const { fileId, viewUrl } = await uploadImage(buffer, `post-${post._id}-${Date.now()}.${ext}`, mimeType);
 
     post.imageGoogleDriveId = fileId;
@@ -155,6 +155,9 @@ const regenerateImage = async (req, res) => {
     post.includeImage = true;
     post.colorTheme = colorTheme;
     post.brandHandle = brandHandle;
+    post.aiCostUsd = (post.aiCostUsd || 0) + costUsd;
+    post.aiInputTokens = (post.aiInputTokens || 0) + inputTokens;
+    post.aiOutputTokens = (post.aiOutputTokens || 0) + outputTokens;
     await post.save();
 
     res.status(200).json({

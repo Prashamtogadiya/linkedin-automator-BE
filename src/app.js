@@ -4,6 +4,7 @@ const cors = require('cors');
 const cookieParser = require('cookie-parser');
 const authRoutes = require('./routes/auth.routes');
 const agentRoutes = require('./routes/agent.routes');
+const creditRoutes = require('./routes/credit.routes');
 
 const app = express();
 
@@ -40,6 +41,7 @@ app.get('/health', (_req, res) => {
 // ---------------------------------------------------------------------------
 app.use('/api/auth', authRoutes);
 app.use('/api/agent', agentRoutes);
+app.use('/api/credit', creditRoutes);
 
 // ---------------------------------------------------------------------------
 // 404 handler

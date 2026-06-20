@@ -54,6 +54,11 @@ const PostSchema = new Schema(
     colorTheme: { type: String, default: 'dark_tech' },
     brandHandle: { type: String, default: null },
     linkedinImageUrn: { type: String, default: null },
+
+    // Anthropic spend attributed to this post (sum of all LLM calls that built it).
+    aiCostUsd: { type: Number, default: 0 },
+    aiInputTokens: { type: Number, default: 0 },
+    aiOutputTokens: { type: Number, default: 0 },
   },
   {
     timestamps: true,
