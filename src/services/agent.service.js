@@ -1,4 +1,5 @@
 const axios = require('axios');
+const sharp = require('sharp');
 const { SystemMessage, HumanMessage } = require('@langchain/core/messages');
 const { Post } = require('../models/Post');
 const { TrendingCache } = require('../models/TrendingCache');
@@ -11,13 +12,88 @@ const {
   HASHTAG_SYSTEM_PROMPT,
   TRENDING_SYSTEM_PROMPT,
   IMAGE_PROMPT_SYSTEM_PROMPT,
+  CARTOON_IMAGE_PROMPT_SYSTEM_PROMPT,
   COLOR_THEMES,
   getSvgInfographicPrompt,
 } = require('../constants/systemPrompts');
 const { LinkedInService } = require('./linkedin.service');
 const { generateImage } = require('./huggingface.service');
-const { uploadImage } = require('./googleDrive.service');
+const { uploadImage, deleteImage } = require('./googleDrive.service');
 const CreditService = require('./credit.service');
+
+// Themes rendered by the diffusion image model instead of the SVG path.
+// (SVG gives crisp text; diffusion gives illustrated cartoon characters but
+// can't spell — so it's opt-in per theme, never the silent default.)
+const DIFFUSION_THEMES = new Set(['cartoon_doodle']);
+
+// LinkedIn Images API limits (official): formats JPG/PNG/GIF only, and the
+// pixel count (width × height) must be < 36,152,320. Keep a safety margin and
+// also cap the longest side so uploads stay well-formed and fast.
+const LINKEDIN_MAX_PIXELS = 36_152_320;
+const SAFE_MAX_PIXELS = Math.floor(LINKEDIN_MAX_PIXELS * 0.9); // ~32.5M
+const MAX_EDGE = 4000;
+
+/**
+ * Normalizes a user-uploaded image for the LinkedIn Images API:
+ *   - enforces an allowed format (animated GIF kept as GIF; everything else
+ *     re-encoded to PNG when it has transparency, otherwise JPEG),
+ *   - downscales so width × height < the pixel cap and the longest side ≤ MAX_EDGE,
+ *   - applies EXIF orientation then strips all metadata (privacy + smaller file).
+ * Returns { buffer, mime, ext, width, height }. Throws on unreadable input.
+ */
+async function normalizeImageForLinkedIn(inputBuffer) {
+  let meta;
+  try {
+    meta = await sharp(inputBuffer, { animated: true, failOn: 'none' }).metadata();
+  } catch {
+    throw new Error('Unsupported or corrupt image file. Use JPG, PNG or GIF.');
+  }
+
+  const isAnimated = (meta.pages || 1) > 1;
+  const srcWidth = meta.width || 0;
+  const srcHeight = (isAnimated ? meta.pageHeight : meta.height) || meta.height || 0;
+
+  // Animated GIF stays an (animated) GIF when it's already within limits.
+  if (meta.format === 'gif' && isAnimated) {
+    const pixels = srcWidth * srcHeight;
+    if (pixels > 0 && pixels <= SAFE_MAX_PIXELS && srcWidth <= MAX_EDGE) {
+      const buffer = await sharp(inputBuffer, { animated: true }).gif().toBuffer();
+      return { buffer, mime: 'image/gif', ext: 'gif', width: srcWidth, height: srcHeight };
+    }
+    // Too large to keep animated → fall through and flatten to first frame.
+  }
+
+  // rotate() with no args bakes in EXIF orientation, then metadata is dropped.
+  let pipeline = sharp(inputBuffer, { failOn: 'none' }).rotate();
+
+  if (srcWidth && srcHeight) {
+    const pixels = srcWidth * srcHeight;
+    let scale = pixels > SAFE_MAX_PIXELS ? Math.sqrt(SAFE_MAX_PIXELS / pixels) : 1;
+    const longEdge = Math.max(srcWidth, srcHeight) * scale;
+    if (longEdge > MAX_EDGE) scale *= MAX_EDGE / longEdge;
+    if (scale < 1) {
+      pipeline = pipeline.resize({
+        width: Math.max(1, Math.round(srcWidth * scale)),
+        height: Math.max(1, Math.round(srcHeight * scale)),
+        fit: 'inside',
+      });
+    }
+  }
+
+  let buffer, mime, ext;
+  if (meta.hasAlpha) {
+    buffer = await pipeline.png({ compressionLevel: 9 }).toBuffer();
+    mime = 'image/png';
+    ext = 'png';
+  } else {
+    buffer = await pipeline.jpeg({ quality: 86, mozjpeg: true }).toBuffer();
+    mime = 'image/jpeg';
+    ext = 'jpg';
+  }
+
+  const outMeta = await sharp(buffer).metadata();
+  return { buffer, mime, ext, width: outMeta.width, height: outMeta.height };
+}
 
 function llmText(content) {
   if (typeof content === 'string') return content;
@@ -479,9 +555,14 @@ class AgentService {
     let imgInputTokens = 0;
     let imgOutputTokens = 0;
 
+    // cartoon_doodle is a diffusion-only theme: skip SVG and go straight to the
+    // image model with the cartoon-scene prompt. All other themes use the crisp
+    // SVG path (and fall back to diffusion only if SVG generation fails).
+    const useDiffusion = DIFFUSION_THEMES.has(colorTheme);
+
     // Primary: rich SVG infographic — needs a large output budget and a bit more
     // creativity, so use a dedicated high-token LLM instance.
-    try {
+    if (!useDiffusion) try {
       // Opus 4.8 = strongest design/layout reasoning → best infographics.
       // Called via direct REST (not LangChain) to avoid the top_p sentinel 400.
       const cornerHandleLine = brandHandle
@@ -528,10 +609,14 @@ class AgentService {
       console.warn(`[Agent] SVG infographic failed (${err.message}). Falling back to diffusion model.`);
     }
 
-    // Fallback: abstract diffusion art
+    // Diffusion path: either the chosen cartoon_doodle theme (cartoon scene
+    // prompt) or the SVG fallback for any other theme (abstract art prompt).
+    const diffusionSystemPrompt = useDiffusion
+      ? CARTOON_IMAGE_PROMPT_SYSTEM_PROMPT
+      : IMAGE_PROMPT_SYSTEM_PROMPT;
     const llm = getAnthropicLLM();
     const promptResponse = await llm.invoke([
-      new SystemMessage(IMAGE_PROMPT_SYSTEM_PROMPT),
+      new SystemMessage(diffusionSystemPrompt),
       new HumanMessage(`Topic: ${topic}\n\nFirst paragraph: ${firstParagraph}`),
     ]);
     const promptCost = await CreditService.recordLangChain(llm.model, promptResponse);
@@ -539,7 +624,7 @@ class AgentService {
     imgInputTokens += promptCost.input;
     imgOutputTokens += promptCost.output;
     const imagePrompt = llmText(promptResponse.content).trim();
-    console.log(`[Agent] Image prompt: ${imagePrompt}`);
+    console.log(`[Agent] ${useDiffusion ? 'Cartoon' : 'Abstract'} image prompt: ${imagePrompt}`);
 
     const { buffer, ext, mimeType } = await generateImage(imagePrompt);
     return {
@@ -550,6 +635,52 @@ class AgentService {
       costUsd: imgCostUsd,
       inputTokens: imgInputTokens,
       outputTokens: imgOutputTokens,
+    };
+  }
+
+  /**
+   * Attaches a user-uploaded image to a post (the "upload your own" path).
+   * Normalizes the bytes for the LinkedIn Images API (allowed format, within the
+   * pixel cap, EXIF stripped), uploads to Drive, swaps it onto the post, and
+   * best-effort deletes the previously stored image. Returns the new image fields.
+   */
+  static async attachUploadedImage(postId, linkedinUserId, fileBuffer, originalName = 'upload') {
+    const post = await Post.findOne({ _id: postId, linkedinUserId });
+    if (!post) throw new Error('Post not found.');
+
+    const { buffer, mime, ext, width, height } = await normalizeImageForLinkedIn(fileBuffer);
+
+    const safeBase =
+      String(originalName).replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 40) || 'upload';
+    const previousFileId = post.imageGoogleDriveId;
+
+    const { fileId, viewUrl } = await uploadImage(
+      buffer,
+      `post-${post._id}-${Date.now()}-${safeBase}.${ext}`,
+      mime
+    );
+
+    post.imageGoogleDriveId = fileId;
+    post.imageGoogleDriveUrl = viewUrl;
+    post.imagePrompt = 'User-uploaded image';
+    post.includeImage = true;
+    post.brandHandle = null; // an upload isn't tied to a generated SVG theme
+    await post.save();
+
+    // Replaced Drive file is now orphaned — clean it up, but never fail on it.
+    if (previousFileId && previousFileId !== fileId) {
+      deleteImage(previousFileId).catch((e) =>
+        console.warn(`[Agent] Old image cleanup failed: ${e.message}`)
+      );
+    }
+
+    return {
+      imageGoogleDriveId: fileId,
+      imageGoogleDriveUrl: viewUrl,
+      imagePrompt: post.imagePrompt,
+      width,
+      height,
+      mimeType: mime,
     };
   }
 

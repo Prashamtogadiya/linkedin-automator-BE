@@ -5,7 +5,7 @@ const topicField = z
   .min(3, { message: 'Topic must be at least 3 characters long.' })
   .max(500, { message: 'Topic must not exceed 500 characters.' });
 
-const VALID_COLOR_THEMES = ['dark_tech', 'dark_gold', 'light_blue', 'pastel_purple', 'editorial', 'warm_cream'];
+const VALID_COLOR_THEMES = ['dark_tech', 'dark_gold', 'light_blue', 'pastel_purple', 'editorial', 'warm_cream', 'sketch_notes', 'cartoon_doodle'];
 
 const generateSchema = z
   .object({

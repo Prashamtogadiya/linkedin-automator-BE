@@ -170,6 +170,37 @@ const regenerateImage = async (req, res) => {
   }
 };
 
+/** POST /api/agent/:postId/upload-image — attach a user-uploaded image (multipart). */
+const uploadPostImage = async (req, res) => {
+  try {
+    const linkedinUserId = getLinkedInUserId(req);
+    if (!req.file || !req.file.buffer) {
+      res.status(400).json({ success: false, message: 'No image file provided (field "image").' });
+      return;
+    }
+
+    const data = await AgentService.attachUploadedImage(
+      String(req.params.postId),
+      linkedinUserId,
+      req.file.buffer,
+      req.file.originalname
+    );
+
+    res.status(200).json({ success: true, message: 'Image uploaded.', data });
+  } catch (error) {
+    if (error instanceof Error && error.message === 'Post not found.') {
+      res.status(404).json({ success: false, message: 'Post not found.' });
+      return;
+    }
+    // Bad image bytes are a client problem, not a 500.
+    if (error instanceof Error && /unsupported|corrupt|image/i.test(error.message)) {
+      res.status(400).json({ success: false, message: error.message });
+      return;
+    }
+    handleError(res, error, 'uploadPostImage');
+  }
+};
+
 /** POST /api/agent/:postId/schedule — schedule a draft (optionally with edited content). */
 const schedule = async (req, res) => {
   try {
@@ -294,5 +325,6 @@ module.exports = {
   getQueue,
   cronTrigger,
   regenerateImage,
+  uploadPostImage,
   serveImage,
 };

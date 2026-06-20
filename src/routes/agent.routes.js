@@ -12,9 +12,11 @@ const {
   getQueue,
   cronTrigger,
   regenerateImage,
+  uploadPostImage,
   serveImage,
 } = require('../controllers/agent.controller');
 const { requireAuth, requireLinkedIn } = require('../middleware/auth');
+const { uploadSingleImage } = require('../middleware/upload');
 
 const router = Router();
 
@@ -34,6 +36,7 @@ router.get('/queue', requireAuth, requireLinkedIn, getQueue);
 
 router.post('/:postId/publish', requireAuth, requireLinkedIn, publish);
 router.post('/:postId/regenerate-image', requireAuth, requireLinkedIn, regenerateImage);
+router.post('/:postId/upload-image', requireAuth, requireLinkedIn, uploadSingleImage, uploadPostImage);
 router.post('/:postId/schedule', requireAuth, requireLinkedIn, schedule);
 router.patch('/:postId/reschedule', requireAuth, requireLinkedIn, reschedule);
 router.patch('/:postId', requireAuth, requireLinkedIn, updatePost);
