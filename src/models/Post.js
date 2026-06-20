@@ -51,6 +51,8 @@ const PostSchema = new Schema(
     imageGoogleDriveUrl: { type: String, default: null },
     imagePrompt: { type: String, default: null },
     includeImage: { type: Boolean, default: false },
+    colorTheme: { type: String, default: 'dark_tech' },
+    brandHandle: { type: String, default: null },
     linkedinImageUrn: { type: String, default: null },
   },
   {

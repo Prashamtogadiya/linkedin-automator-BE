@@ -5,12 +5,17 @@ const topicField = z
   .min(3, { message: 'Topic must be at least 3 characters long.' })
   .max(500, { message: 'Topic must not exceed 500 characters.' });
 
+const VALID_COLOR_THEMES = ['dark_tech', 'dark_gold', 'light_blue', 'pastel_purple', 'editorial', 'warm_cream'];
+
 const generateSchema = z
   .object({
     mode: z.enum(['quick', 'detailed'], { required_error: 'Mode is required.' }),
     topic: topicField,
     postType: z.string().max(60).optional(),
     brief: z.string().max(2000).optional(),
+    generateImage: z.boolean().optional(),
+    colorTheme: z.enum(VALID_COLOR_THEMES).optional(),
+    brandHandle: z.string().max(50).optional(),
   })
   .refine((data) => data.mode !== 'detailed' || (data.brief && data.brief.trim().length >= 10), {
     message: 'Detailed mode requires a brief of at least 10 characters.',

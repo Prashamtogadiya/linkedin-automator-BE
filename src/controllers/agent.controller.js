@@ -67,6 +67,9 @@ const generate = async (req, res) => {
       topic: parsed.topic,
       postType: parsed.postType,
       brief: parsed.brief,
+      generateImage: parsed.generateImage ?? false,
+      colorTheme: parsed.colorTheme ?? 'dark_tech',
+      brandHandle: parsed.brandHandle ?? null,
     });
 
     res.status(200).json({ success: true, message: 'Draft generated.', data: post.toObject() });
@@ -141,19 +144,23 @@ const regenerateImage = async (req, res) => {
     }
 
     const firstParagraph = post.content.split('\n\n')[0] ?? post.content.slice(0, 300);
-    const { imagePrompt, buffer, ext, mimeType } = await AgentService.generatePostImage(post.topic, firstParagraph);
+    const colorTheme = req.body?.colorTheme || post.colorTheme || 'dark_tech';
+    const brandHandle = req.body?.brandHandle !== undefined ? req.body.brandHandle : (post.brandHandle || null);
+    const { imagePrompt, buffer, ext, mimeType } = await AgentService.generatePostImage(post.topic, firstParagraph, colorTheme, brandHandle);
     const { fileId, viewUrl } = await uploadImage(buffer, `post-${post._id}-${Date.now()}.${ext}`, mimeType);
 
     post.imageGoogleDriveId = fileId;
     post.imageGoogleDriveUrl = viewUrl;
     post.imagePrompt = imagePrompt;
     post.includeImage = true;
+    post.colorTheme = colorTheme;
+    post.brandHandle = brandHandle;
     await post.save();
 
     res.status(200).json({
       success: true,
       message: 'Image regenerated.',
-      data: { imageGoogleDriveId: fileId, imageGoogleDriveUrl: viewUrl, imagePrompt },
+      data: { imageGoogleDriveId: fileId, imageGoogleDriveUrl: viewUrl, imagePrompt, colorTheme, brandHandle },
     });
   } catch (error) {
     handleError(res, error, 'regenerateImage');

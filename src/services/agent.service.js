@@ -10,7 +10,8 @@ const {
   HASHTAG_SYSTEM_PROMPT,
   TRENDING_SYSTEM_PROMPT,
   IMAGE_PROMPT_SYSTEM_PROMPT,
-  SVG_INFOGRAPHIC_SYSTEM_PROMPT,
+  COLOR_THEMES,
+  getSvgInfographicPrompt,
 } = require('../constants/systemPrompts');
 const { LinkedInService } = require('./linkedin.service');
 const { generateImage } = require('./huggingface.service');
@@ -120,7 +121,7 @@ class AgentService {
    * The user reviews/edits the content, then calls publish or schedule.
    */
   static async generateDraft(input) {
-    const { linkedinUserId, mode, topic, postType, brief } = input;
+    const { linkedinUserId, mode, topic, postType, brief, generateImage = false, colorTheme = 'dark_tech', brandHandle = null } = input;
 
     const post = new Post({
       linkedinUserId,
@@ -128,6 +129,8 @@ class AgentService {
       mode,
       postType,
       brief,
+      colorTheme,
+      brandHandle: brandHandle || null,
       status: 'DRAFT',
     });
     await post.save();
@@ -217,20 +220,18 @@ class AgentService {
     await post.save();
     console.log(`[Agent] Draft ready (write→critic→humanize→hashtag). Post ID: ${post._id}`);
 
-    // Stage 6+7: Image generation (optional — skipped gracefully if Drive not configured).
-    // Primary image path is the Claude→SVG infographic (no HF needed); HF/Pollinations
-    // is only a fallback. So we gate only on Drive credentials being present.
-    if (process.env.GOOGLE_DRIVE_CLIENT_ID) {
+    // Stage 6+7: Image generation — only when the user explicitly opts in.
+    if (generateImage && process.env.GOOGLE_DRIVE_CLIENT_ID) {
       try {
         const firstParagraph = finalContent.split('\n\n')[0] ?? finalContent.slice(0, 300);
-        const { imagePrompt, buffer, ext, mimeType } = await AgentService.generatePostImage(topic, firstParagraph);
+        const { imagePrompt, buffer, ext, mimeType } = await AgentService.generatePostImage(topic, firstParagraph, colorTheme, brandHandle);
         const { fileId, viewUrl } = await uploadImage(buffer, `post-${post._id}.${ext}`, mimeType);
         post.imageGoogleDriveId = fileId;
         post.imageGoogleDriveUrl = viewUrl;
         post.imagePrompt = imagePrompt;
         post.includeImage = true;
         await post.save();
-        console.log(`[Agent] Image generated and uploaded to Drive. File: ${fileId}`);
+        console.log(`[Agent] Image generated (theme: ${colorTheme}) and uploaded to Drive. File: ${fileId}`);
       } catch (err) {
         console.warn(`[Agent] Image generation skipped: ${err.message}`);
       }
@@ -349,17 +350,23 @@ class AgentService {
    * Fallback: diffusion model (FLUX/Pollinations) abstract art if SVG fails.
    * Returns { imagePrompt, buffer, ext, mimeType }.
    */
-  static async generatePostImage(topic, firstParagraph) {
+  static async generatePostImage(topic, firstParagraph, colorTheme = 'dark_tech', brandHandle = null) {
+    const theme = COLOR_THEMES[colorTheme] || COLOR_THEMES.dark_tech;
+
     // Primary: rich SVG infographic — needs a large output budget and a bit more
     // creativity, so use a dedicated high-token LLM instance.
     try {
       // Opus 4.8 = strongest design/layout reasoning → best infographics.
       // Called via direct REST (not LangChain) to avoid the top_p sentinel 400.
+      const cornerHandleLine = brandHandle
+        ? `Corner handle: "${brandHandle}"`
+        : 'Corner handle: none — omit the brand chip entirely, do not invent one';
+
       let svg = (
         await anthropicDirect({
           model: 'claude-opus-4-8',
-          system: SVG_INFOGRAPHIC_SYSTEM_PROMPT,
-          user: `Topic: ${topic}\n\nFirst paragraph: ${firstParagraph}`,
+          system: getSvgInfographicPrompt(colorTheme),
+          user: `Topic: ${topic}\n\nFirst paragraph: ${firstParagraph}\n\n${cornerHandleLine}`,
           maxTokens: 8192,
         })
       ).trim();
@@ -370,14 +377,15 @@ class AgentService {
       svg = match[0];
 
       // Render at 2x the 1200-wide canvas for crisp, retina-quality text.
+      // Use theme's background color for any transparent pixel areas.
       const resvg = new Resvg(svg, {
         fitTo: { mode: 'width', value: 2400 },
-        background: '#0b1220',
+        background: theme.resvgBackground,
       });
       const pngData = resvg.render();
       const buffer = pngData.asPng();
 
-      console.log('[Agent] SVG infographic rendered to PNG.');
+      console.log(`[Agent] SVG infographic rendered (theme: ${theme.name}).`);
       return { imagePrompt: svg, buffer, ext: 'png', mimeType: 'image/png' };
     } catch (err) {
       console.warn(`[Agent] SVG infographic failed (${err.message}). Falling back to diffusion model.`);
