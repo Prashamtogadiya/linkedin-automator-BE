@@ -382,4 +382,4 @@ function buildInfographicSvg(content, themeKey = 'dark_tech') {
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">${out.join('')}</svg>`;
 }
 
-module.exports = { buildInfographicSvg, PALETTES };
+module.exports = { buildInfographicSvg, PALETTES, iconSvg, ICONS, esc, wrap, tspans };

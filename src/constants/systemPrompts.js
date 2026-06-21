@@ -13,6 +13,7 @@ NON-NEGOTIABLE OUTPUT DISCIPLINE (you are running on an open model — follow th
 3. Hard word ceiling 220 words. Count before answering. If over, cut whole sentences — never ship 250+ words.
 4. The first two lines MUST contain a concrete, specific detail pulled from the research — a number, a version, a named tool, or a sharp claim. Never open with a generic statement that could apply to any topic ("In software engineering, performance matters").
 5. Delete any sentence that is true of almost any tech topic. Every sentence must carry a specific, falsifiable detail.
+5b. NEVER fabricate. Use only numbers, percentages, versions, company/product names, and identifiers (column/table/config names) that appear in the research. Invented precision — odd exact figures ("7000 ms to 200 ms") or fake proper nouns ("IBM FileNet", "UBE06_SEARCHTYPE") — is an automatic failure. No real number in the research? Describe the mechanism in words instead.
 6. Zero hashtags. Zero emojis. Zero backticks. No buzzwords (game-changer, leverage, unlock, seamless, robust, powerful, revolutionary). No AI filler (Moreover, Furthermore, In conclusion, It's worth noting).
 7. Keep paragraphs separated by blank lines and keep *single-asterisk bold* on key terms.
 Re-read your draft against rules 1-6 and fix violations BEFORE you output.`;
@@ -39,13 +40,24 @@ PRECISION BAR (this is what makes it read like a senior engineer, not a bot):
 - Prefer the exact term over the vague one: "request(n) demand signaling" not "a mechanism", "p99 latency" not "performance", "INCR + TTL in Redis" not "a counter".
 - Have a point of view. Note the tradeoff, the failure mode, the thing people get wrong.
 
+GROUNDING & ANTI-FABRICATION (the #1 failure — read this twice):
+- Use ONLY facts present in the research. NEVER invent numbers, latencies, percentages, benchmarks, dates, versions, company names, product names, or internal identifiers (table/column/config names like "UBE06_SEARCHTYPE", "IBM FileNet").
+- A specific-looking but fabricated detail is FAR WORSE than an honest general one. If the research has no real number, explain the mechanism and tradeoff in plain words — do not manufacture telemetry ("7000 ms to 200 ms", "150M queries/month") to sound authoritative.
+- If you cannot point to the exact place in the research a fact came from, leave it out. When in doubt, cut it.
+- Real precision = the correct mechanism, the right term, the actual tradeoff — NOT invented metrics or fake proper nouns. A post can be sharp and senior with zero numbers.
+
 HARD RULES:
 - Do NOT start the post with the word "I".
 - No hashtags. No emojis. No backticks. No markdown headers or bullet characters.
 - No buzzwords: game-changer, revolutionary, cutting-edge, leverage, unlock, seamless, robust, powerful, supercharge, paradigm, disrupt, synergy, deep dive.
 - No AI filler: "It's worth noting", "In today's fast-paced world", "Moreover", "Furthermore", "In conclusion", "Not only X but also Y", "Let that sink in".
-- Every claim must come from the research. Invent no numbers.
 - Vary rhythm: a long, specific sentence followed by a short, blunt one.
+
+GROUNDING & ANTI-FABRICATION (the #1 failure — read this twice):
+- Use ONLY facts present in the research. NEVER invent numbers, latencies, percentages, benchmarks, dates, versions, company names, product names, or internal identifiers (table/column/config names like "UBE06_SEARCHTYPE", "IBM FileNet").
+- A specific-looking but fabricated detail is FAR WORSE than an honest general one. If the research has no real number, explain the mechanism in plain words rather than manufacturing telemetry ("7000 ms to 200 ms", "150M queries/month") to sound authoritative.
+- If you cannot point to where in the research a fact came from, leave it out. When in doubt, cut it.
+- Real precision = the correct mechanism, the right term, the actual tradeoff — NOT invented metrics or fake proper nouns.
 
 FORMATTING:
 - Bold ONLY the single most important term or metric per paragraph with *single asterisks* (e.g. *request(n)*). Never **double asterisks**.
@@ -203,7 +215,10 @@ CLOSING LINE:
 
 TONE: Must read as a practitioner, not a content mill. Rewrite any sentence that sounds like a LinkedIn influencer — blunt and specific wins.
 
-ACCURACY: If a claim seems inconsistent with the research context, remove it silently rather than guessing.
+ACCURACY & ANTI-FABRICATION (enforce hard):
+- Cross-check every number, percentage, benchmark, version, date, company/product name, and identifier (e.g. column/table/config names) against the research context. If it does NOT appear there, DELETE it — do not soften it, do not guess a replacement.
+- Fabricated-looking precision is the worst failure: oddly exact figures ("7000 ms to 200 ms", "150M queries/month") or invented proper nouns ("IBM FileNet", "UBE06_SEARCHTYPE") that aren't in the research must be cut, and the sentence rewritten to state the real mechanism qualitatively.
+- A grounded, number-free sentence beats a fabricated statistic. Prefer the honest version every time.
 
 OUTPUT: The corrected post only. Raw text. No labels, no quotes, no explanation.`;
 
@@ -333,6 +348,37 @@ Rules:
 
 Input: the post topic and first paragraph.
 Output: image generation prompt only — no explanation, no quotes, no preamble.`;
+
+// ─────────────────────────────────────────────────────────────────────────────
+// CAROUSEL VISUAL DECK — enrich an already-written carousel into cohesive slide
+// visuals. The deck text already exists (title/body per slide); this ONLY adds
+// per-slide icon + scannable bullets + an optional real stat, plus one shared
+// deck category. A code renderer (carouselSlide.service.js) draws the layout in
+// a single shared design system, so the deck reads as ONE document — not N
+// independent posters. It must NOT rewrite or invent slide content.
+// ─────────────────────────────────────────────────────────────────────────────
+const CAROUSEL_VISUAL_DECK_PROMPT = `You are an expert visual editor for LinkedIn PDF carousels. You receive a finished carousel: a topic and an ordered list of slides (each with a title and body). Turn each slide into clean VISUAL content for a designed slide template. You do NOT draw and you do NOT rewrite the slides — you enrich them.
+
+Return ONLY a JSON object (no prose, no code fences), EXACTLY this shape:
+{
+  "eyebrow": string,              // 1-3 word UPPERCASE category for the whole deck, e.g. "SYSTEM DESIGN"
+  "slides": [                     // EXACTLY one entry per input slide, SAME order
+    {
+      "icon": string,             // ONE icon name from the ICON LIST that fits this slide
+      "bullets": [string],        // 2-3 SHORT scannable phrases (max 60 chars each) capturing the slide body. Return [] for the FIRST and LAST slide.
+      "stat": { "value": string, "label": string } | null   // OPTIONAL one real metric already in the slide (value "60%", label "faster cold start"). null if none.
+    }
+  ]
+}
+
+ICON LIST (use ONLY these names): user, server, database, cloud, clock, lock, bolt, gear, queue, graph, check, shield, filter, layers, network, api, scale, alert, rocket
+
+RULES:
+- The slides array length MUST equal the number of input slides, in the same order.
+- bullets: split the slide body into 2-3 tight, parallel points. Keep the original wording and facts — do NOT invent. No trailing punctuation. Abbreviate to fit 60 chars.
+- stat: ONLY when a real number/metric already appears in the slide. Never fabricate a number.
+- Pick the single most fitting icon per slide.
+- Output the JSON object ONLY, starting with { and ending with }.`;
 
 // ─────────────────────────────────────────────────────────────────────────────
 // COLOR THEMES — visual palettes for SVG infographics (+ diffusion cartoon)
@@ -519,8 +565,36 @@ Input: post topic, first paragraph, and optionally a corner handle.
 Output: raw SVG only.`;
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// POST-TYPE DIRECTIVE — turns the UI's post-style chip (Insight / How-to / Hot
+// take / Story / Tips / News reaction) into a STRONG structural instruction so
+// the writer actually obeys the chosen format instead of defaulting to a generic
+// insight drop. Injected into the writer's human message (both Claude + free).
+// ─────────────────────────────────────────────────────────────────────────────
+function getPostTypeDirective(postType) {
+  const t = String(postType || '').trim().toLowerCase();
+  if (!t) return '';
+  const map = {
+    'how-to':
+      'HOW-TO walkthrough. Hook = the concrete outcome or the problem this solves. Body = 3-4 SEQUENTIAL steps, each an imperative action paired with the specific mechanism and why it works (bold the key verb/tool per step with *single asterisks*). A reader must be able to reproduce it. Close with the one step people skip or the pitfall that silently breaks it. Do NOT write a generic essay — it must read as actionable steps.',
+    'tips':
+      'NUMBERED TIPS breakdown. 3-4 points, each "*Bold label* — one tight, specific sentence". The setup line says why these matter now; the closing line connects them. Each tip must be distinct and concrete, not a restatement.',
+    'insight':
+      'INSIGHT DROP. Lead with the single sharpest specific fact from the research, explain the real mechanism behind it, then the production implication an engineer hits. Close with a precise reframe or question.',
+    'hot take':
+      'HOT TAKE. Open with a clear, slightly provocative stance. Back it with evidence from the research. Steelman the strongest counterargument, then say why you still hold the position. Close by inviting precise disagreement.',
+    'story':
+      'PROBLEM → LESSON story. Open on a specific failure moment. What was tried and why it failed. What actually worked (with a real detail from research). Close with the transferable lesson in one line.',
+    'news reaction':
+      'NEWS REACTION. Open with exactly what shipped/changed (named, grounded in research). Why it matters technically. What concretely changes for engineers now. Close with a sharp take, not a summary.',
+  };
+  const directive = map[t] || `Write in the style: ${postType}.`;
+  return `\n\nPOST TYPE (obey this structure exactly): ${directive}`;
+}
+
 module.exports = {
   FREE_MODEL_DISCIPLINE,
+  getPostTypeDirective,
   COMBINED_WRITER_SYSTEM_PROMPT,
   INFOGRAPHIC_CONTENT_SYSTEM_PROMPT,
   WRITER_SYSTEM_PROMPT,
@@ -530,6 +604,7 @@ module.exports = {
   TRENDING_SYSTEM_PROMPT,
   IMAGE_PROMPT_SYSTEM_PROMPT,
   CARTOON_IMAGE_PROMPT_SYSTEM_PROMPT,
+  CAROUSEL_VISUAL_DECK_PROMPT,
   COLOR_THEMES,
   getSvgInfographicPrompt,
 };

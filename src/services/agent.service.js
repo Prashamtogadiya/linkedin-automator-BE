@@ -8,6 +8,7 @@ const { Resvg } = require('@resvg/resvg-js');
 const {
   FREE_MODEL_DISCIPLINE,
   COMBINED_WRITER_SYSTEM_PROMPT,
+  getPostTypeDirective,
   INFOGRAPHIC_CONTENT_SYSTEM_PROMPT,
   WRITER_SYSTEM_PROMPT,
   CRITIC_SYSTEM_PROMPT,
@@ -16,11 +17,13 @@ const {
   TRENDING_SYSTEM_PROMPT,
   IMAGE_PROMPT_SYSTEM_PROMPT,
   CARTOON_IMAGE_PROMPT_SYSTEM_PROMPT,
+  CAROUSEL_VISUAL_DECK_PROMPT,
   COLOR_THEMES,
   getSvgInfographicPrompt,
 } = require('../constants/systemPrompts');
 const { LinkedInService } = require('./linkedin.service');
 const { renderCarouselPdf, renderImageCarouselPdf } = require('./carousel.service');
+const { buildCarouselSlideSvg } = require('./carouselSlide.service');
 const { generateImage } = require('./huggingface.service');
 const { buildInfographicSvg } = require('./infographic.service');
 const { uploadImage, deleteImage, downloadImage } = require('./googleDrive.service');
@@ -358,7 +361,7 @@ class AgentService {
       postOutputTokens += c.output;
     };
 
-    const typeHint = postType ? `\n\nDesired post style: ${postType}.` : '';
+    const typeHint = getPostTypeDirective(postType);
     const briefHint = brief ? `\n\nAuthor's brief / angle to honor: ${brief}` : '';
 
     let humanizedRaw;
@@ -930,6 +933,44 @@ class AgentService {
   }
 
   /**
+   * Plans cohesive visuals for an already-written image carousel deck in ONE LLM
+   * call: a shared deck category (eyebrow) + per-slide { icon, bullets, stat }.
+   * The slide TEXT is untouched — this only enriches it for the slide renderer.
+   * Defensive: on any failure returns empty plan ({} per slide) so the renderer
+   * falls back to deriving bullets from each slide body — the deck still renders.
+   * Returns { eyebrow, slidesPlan, cost, input, output }.
+   */
+  static async planCarouselVisuals(topic, slides, provider) {
+    const aiProvider = resolveProvider(provider);
+    try {
+      const list = slides
+        .map((s, i) => `Slide ${i + 1} title: ${s.title}\nSlide ${i + 1} body: ${s.body}`)
+        .join('\n\n');
+      const res = await llmDirect({
+        provider: aiProvider,
+        model: modelFor(aiProvider, 'write'),
+        system: CAROUSEL_VISUAL_DECK_PROMPT,
+        user: `Topic: ${topic}\n\n${list}\n\nReturn the JSON for exactly ${slides.length} slides.`,
+        maxTokens: 1500,
+      });
+      const credit = await CreditService.recordUsage(res.model, res.usage);
+      const parsed = safeJsonParse(res.text);
+      const slidesPlan = parsed && Array.isArray(parsed.slides) ? parsed.slides : [];
+      console.log(`[Carousel] Visual plan ready (${slidesPlan.length} slides, provider: ${aiProvider}).`);
+      return {
+        eyebrow: (parsed && parsed.eyebrow) || topic,
+        slidesPlan,
+        cost: credit.cost,
+        input: credit.input,
+        output: credit.output,
+      };
+    } catch (e) {
+      console.warn(`[Carousel] Visual plan failed (${e.message}). Rendering from slide text.`);
+      return { eyebrow: topic, slidesPlan: [], cost: 0, input: 0, output: 0 };
+    }
+  }
+
+  /**
    * Generates a multi-slide carousel: a short caption + N slides ({title, body}).
    * Saves a DRAFT post with postFormat='carousel' and returns it. Does not publish.
    */
@@ -966,19 +1007,30 @@ class AgentService {
 
     const llm = getLLM({ provider: aiProvider, model: modelFor(aiProvider, 'write'), maxTokens: 2000 });
     const system =
-      'You are an expert LinkedIn carousel writer. Produce a swipeable document carousel. ' +
-      'Return STRICT JSON only, no prose, no code fences, shaped exactly: ' +
-      '{"caption": string, "slides": [{"title": string, "body": string}]}. ' +
-      `Rules: exactly ${n} slides. Slide 1 is a strong hook (title = scroll-stopping, body = 1 line). ` +
-      'Middle slides each teach ONE concrete idea (title ≤ 6 words, body ≤ 240 chars, punchy, no markdown). ' +
-      'Last slide is a takeaway + a question/CTA. The caption is the post text (2-4 lines) that sits above the document — no hashtags.';
+      'You are a world-class LinkedIn carousel ghostwriter for a senior software-engineering audience. You produce swipeable document carousels that stop the scroll and read like a sharp practitioner who has shipped the thing — never generic, never marketing.\n\n' +
+      'Return STRICT JSON only, no prose, no code fences, shaped EXACTLY: ' +
+      '{"caption": string, "slides": [{"title": string, "body": string}]}.\n\n' +
+      `STRUCTURE — exactly ${n} slides:\n` +
+      '- Slide 1 (HOOK): title is a scroll-stopping promise or sharp claim (a number, a mistake, a contrarian take). body = ONE punchy line that sets up the swipe. NOT a definition.\n' +
+      '- Middle slides: each teaches ONE concrete idea. title ≤ 6 words (the idea, not "Point 2"). body ≤ 220 chars — a specific, technical, falsifiable insight (name the real mechanism/tool/number), then the consequence. No fluff sentence that is true of any topic.\n' +
+      '- Last slide (PAYOFF): title = the one takeaway to remember. body = a precise question or CTA that invites comments (never "What do you think?").\n\n' +
+      'QUALITY BAR:\n' +
+      '- Every slide carries a specific detail from the research — prefer the exact term ("covering index", "p99", "INCR + TTL") over the vague one ("performance", "a counter").\n' +
+      '- Slides build on each other in order — a real progression, not 6 disconnected facts.\n' +
+      '- No buzzwords (game-changer, leverage, unlock, seamless, robust, powerful). No emojis. No hashtags. No markdown. No backticks. Invent no numbers.\n\n' +
+      'CAPTION: the post text (2-4 short lines) that sits above the document — a hook that earns the swipe. No hashtags.';
+    // Open models drift into prose/reasoning — hard-pin JSON-only output.
+    const sys =
+      aiProvider === 'claude'
+        ? system
+        : system + '\n\nYou are running on an open model: output ONLY the JSON object — first character "{", last character "}". No reasoning, no <think>, no preamble, no code fences.';
     const user =
       `Topic: ${topic}` +
       (brief ? `\nAngle/brief: ${brief}` : '') +
       (research ? `\n\nResearch:\n${research}` : '') +
       `\n\nWrite the carousel as strict JSON with exactly ${n} slides.`;
 
-    const resp = await llm.invoke([new SystemMessage(system), new HumanMessage(user)]);
+    const resp = await llm.invoke([new SystemMessage(sys), new HumanMessage(user)]);
     const credit = await CreditService.recordLangChain(llm.model, resp);
 
     const raw = llmText(resp.content);
@@ -1002,40 +1054,48 @@ class AgentService {
     let imgIn = 0;
     let imgOut = 0;
 
-    // Image style: render each slide as an AI-generated image (infographic/SVG or
-    // diffusion, same engine as cover images) and store it on Drive. The PDF is
-    // assembled from these images at publish time.
+    // Image style: render the WHOLE deck as one cohesive set of designed slides.
+    // One LLM call plans per-slide visuals (icon, scannable bullets, optional
+    // stat) + a shared deck category; a code renderer draws every slide in the
+    // SAME design system (shared palette, accent bar, slide counter, progress
+    // bar, cover→content→cta flow) so the deck reads as a single document — not
+    // N independent posters (the old per-slide cover-infographic approach).
     if (slideStyle === 'image' && process.env.GOOGLE_DRIVE_CLIENT_ID) {
+      const plan = await AgentService.planCarouselVisuals(topic, slides, aiProvider);
+      imgCost += plan.cost;
+      imgIn += plan.input;
+      imgOut += plan.output;
+
       for (let i = 0; i < slides.length; i++) {
         const s = slides[i];
-        const slideText = `${s.title}. ${s.body}`.slice(0, 1400);
+        const sp = plan.slidesPlan[i] || {};
+        const kind = i === 0 ? 'cover' : i === slides.length - 1 ? 'cta' : 'content';
         try {
-          const {
-            buffer,
-            ext,
-            mimeType,
-            costUsd = 0,
-            inputTokens = 0,
-            outputTokens = 0,
-          } = await AgentService.generatePostImage(
-            s.title || topic,
-            slideText,
-            colorTheme,
-            brandHandle,
-            aiProvider
+          const svg = buildCarouselSlideSvg(
+            {
+              title: s.title,
+              body: s.body,
+              kind,
+              eyebrow: plan.eyebrow,
+              icon: sp.icon,
+              bullets: Array.isArray(sp.bullets) ? sp.bullets : [],
+              stat: sp.stat || null,
+            },
+            { colorTheme, brandHandle, index: i, total: slides.length }
           );
-          imgCost += costUsd;
-          imgIn += inputTokens;
-          imgOut += outputTokens;
+          // Render the 1080² SVG at 2x for crisp, retina-quality slide images.
+          const buffer = new Resvg(svg, { fitTo: { mode: 'width', value: 2160 } })
+            .render()
+            .asPng();
           const { fileId, viewUrl } = await uploadImage(
             buffer,
-            `carousel-slide-${i + 1}-${Date.now()}.${ext}`,
-            mimeType
+            `carousel-slide-${i + 1}-${Date.now()}.png`,
+            'image/png'
           );
           s.imageFileId = fileId;
           s.imageUrl = viewUrl;
         } catch (err) {
-          console.warn(`[Carousel] Slide ${i + 1} image failed: ${err.message}`);
+          console.warn(`[Carousel] Slide ${i + 1} render failed: ${err.message}`);
         }
       }
     }
