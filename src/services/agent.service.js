@@ -20,10 +20,12 @@ const {
   getSvgInfographicPrompt,
 } = require('../constants/systemPrompts');
 const { LinkedInService } = require('./linkedin.service');
+const { renderCarouselPdf, renderImageCarouselPdf } = require('./carousel.service');
 const { generateImage } = require('./huggingface.service');
 const { buildInfographicSvg } = require('./infographic.service');
-const { uploadImage, deleteImage } = require('./googleDrive.service');
+const { uploadImage, deleteImage, downloadImage } = require('./googleDrive.service');
 const CreditService = require('./credit.service');
+const { jsonrepair } = require('jsonrepair');
 
 // Themes rendered by the diffusion image model instead of the SVG path.
 // (SVG gives crisp text; diffusion gives illustrated cartoon characters but
@@ -97,6 +99,28 @@ async function normalizeImageForLinkedIn(inputBuffer) {
 
   const outMeta = await sharp(buffer).metadata();
   return { buffer, mime, ext, width: outMeta.width, height: outMeta.height };
+}
+
+/**
+ * Extracts the outermost JSON object/array from raw model output and parses it,
+ * repairing the common LLM mistakes (trailing/missing commas, unescaped
+ * newlines, single quotes, comments) on the first failure. Returns null if
+ * nothing parseable. Prevents "Expected ',' or ']'..." crashes that otherwise
+ * drop the SVG infographic path to the diffusion fallback.
+ */
+function safeJsonParse(text) {
+  if (!text) return null;
+  const match = text.match(/\{[\s\S]*\}|\[[\s\S]*\]/);
+  const blob = match ? match[0] : text;
+  try {
+    return JSON.parse(blob);
+  } catch {
+    try {
+      return JSON.parse(jsonrepair(blob));
+    } catch {
+      return null;
+    }
+  }
 }
 
 function llmText(content) {
@@ -177,9 +201,38 @@ function toBoldUnicode(text) {
     .join('');
 }
 
+// Reverse of toBoldUnicode: turn Unicode sans-serif bold runs back into
+// *single-asterisk* markers, so an LLM editing the text sees clean ASCII (and
+// can keep the emphasis) instead of confusing astral codepoints.
+function boldUnicodeToMarkers(text) {
+  let out = '';
+  let inBold = false;
+  for (const ch of text) {
+    const cp = ch.codePointAt(0);
+    let ascii = null;
+    if (cp >= 0x1d5d4 && cp <= 0x1d5ed) ascii = String.fromCharCode(65 + (cp - 0x1d5d4)); // A-Z
+    else if (cp >= 0x1d5ee && cp <= 0x1d607) ascii = String.fromCharCode(97 + (cp - 0x1d5ee)); // a-z
+    else if (cp >= 0x1d7ec && cp <= 0x1d7f5) ascii = String.fromCharCode(48 + (cp - 0x1d7ec)); // 0-9
+    if (ascii !== null) {
+      if (!inBold) { out += '*'; inBold = true; }
+      out += ascii;
+    } else {
+      if (inBold) { out += '*'; inBold = false; }
+      out += ch;
+    }
+  }
+  if (inBold) out += '*';
+  return out;
+}
+
 function applyLinkedInFormatting(text) {
-  // Convert *inline bold* → Unicode bold (skip lone * used as bullet markers)
-  let result = text.replace(/\*([^*\n]+)\*/g, (_, inner) => toBoldUnicode(inner));
+  // Convert markdown bold → Unicode bold. Handle **double** FIRST (models often
+  // emit it despite instructions) then *single* so neither slips through as
+  // literal asterisks with no bolding.
+  let result = text.replace(/\*\*([^*\n]+)\*\*/g, (_, inner) => toBoldUnicode(inner));
+  result = result.replace(/\*([^*\n]+)\*/g, (_, inner) => toBoldUnicode(inner));
+  // Markdown __bold__ as a fallback some models use.
+  result = result.replace(/__([^_\n]+)__/g, (_, inner) => toBoldUnicode(inner));
 
   // LinkedIn's commentary field does not support Markdown. Backtick characters
   // (used for inline code) cause the API to silently truncate the post at the
@@ -257,13 +310,14 @@ class AgentService {
    * The user reviews/edits the content, then calls publish or schedule.
    */
   static async generateDraft(input) {
-    const { linkedinUserId, mode, topic, postType, brief, generateImage = false, colorTheme = 'dark_tech', brandHandle = null, provider } = input;
+    const { linkedinUserId, mode, topic, postType, brief, generateImage = false, colorTheme = 'dark_tech', brandHandle = null, provider, source = 'manual' } = input;
     const aiProvider = resolveProvider(provider);
 
     const post = new Post({
       linkedinUserId,
       topic,
       mode,
+      source,
       postType,
       brief,
       colorTheme,
@@ -598,9 +652,10 @@ class AgentService {
         imgInputTokens += jc.input;
         imgOutputTokens += jc.output;
 
-        const blob = jsonResult.text.match(/\{[\s\S]*\}/);
-        if (!blob) throw new Error('Model did not return infographic JSON.');
-        const content = JSON.parse(blob[0]);
+        const content = safeJsonParse(jsonResult.text);
+        if (!content || typeof content !== 'object') {
+          throw new Error('Model did not return parseable infographic JSON.');
+        }
         if (brandHandle) content.brandHandle = brandHandle;
         svg = buildInfographicSvg(content, colorTheme);
       }
@@ -792,6 +847,290 @@ class AgentService {
       }
       return { topics: FALLBACK_TRENDING, source: 'fallback', fetchedAt: softRetryAt };
     }
+  }
+
+  /**
+   * Generates N scroll-stopping opening lines ("hooks") for a topic.
+   * Returns a de-duplicated array of plain-text hooks (no numbering/quotes).
+   */
+  static async generateHooks({ topic, postType, provider, count = 8 }) {
+    const aiProvider = resolveProvider(provider);
+    const llm = getLLM({ provider: aiProvider, temperature: 0.9 });
+
+    const system =
+      'You are a world-class LinkedIn hook writer. A "hook" is the first 1-2 lines ' +
+      'of a post that stops the scroll. Rules: concrete and curiosity-driven, no ' +
+      'hashtags, no emojis unless truly natural, no quotation marks, vary the angle ' +
+      '(contrarian, data, story, question, bold claim). Output ONLY the hooks, one ' +
+      'per line, with NO numbering, bullets, or commentary.';
+    const user =
+      `Topic: ${topic}` +
+      (postType ? `\nPreferred style: ${postType}` : '') +
+      `\n\nWrite ${count} distinct hooks, one per line.`;
+
+    const resp = await llm.invoke([new SystemMessage(system), new HumanMessage(user)]);
+    await CreditService.recordLangChain(llm.model, resp);
+
+    const raw = llmText(resp.content);
+    const hooks = raw
+      .split('\n')
+      .map((l) =>
+        l
+          .replace(/^\s*(?:\d+[.)]|[-*•])\s*/, '') // strip "1.", "-", "*", "•"
+          .replace(/^["“'`]+|["”'`]+$/g, '') // strip wrapping quotes
+          .trim()
+      )
+      .filter((l) => l.length >= 8)
+      .filter((l, i, arr) => arr.indexOf(l) === i)
+      .slice(0, count);
+
+    return hooks;
+  }
+
+  /**
+   * Rewrites a snippet of post text per a named action (shorten, punch_up,
+   * add_cta, fix_grammar, expand, professional, casual). Returns plain text.
+   */
+  static async transformText({ text, action, provider }) {
+    const aiProvider = resolveProvider(provider);
+    const llm = getLLM({ provider: aiProvider, temperature: 0.6 });
+
+    const INSTRUCTIONS = {
+      shorten: 'Rewrite the text to be noticeably more concise without losing meaning or the author voice.',
+      expand: 'Expand the text with one or two concrete, specific supporting sentences. Keep it tight.',
+      punch_up: 'Rewrite to be more engaging and punchy for LinkedIn — stronger hook, tighter lines, more rhythm.',
+      add_cta: 'Keep the text as-is, then append a single natural call-to-action or question on a new line that invites comments.',
+      fix_grammar: 'Fix only grammar, spelling and punctuation. Do NOT change meaning, tone, wording choices or structure.',
+      professional: 'Rewrite in a polished, credible, professional tone. Keep it human, not stiff.',
+      casual: 'Rewrite in a warmer, casual, conversational tone.',
+    };
+    const instruction = INSTRUCTIONS[action] || INSTRUCTIONS.punch_up;
+
+    const system =
+      `You are a LinkedIn writing assistant. ${instruction} ` +
+      'PRESERVE FORMATTING: keep the blank lines between paragraphs, keep paragraphs ' +
+      'short (1-3 sentences each — never merge into one long block), and keep the ' +
+      'important term in each paragraph bold using *single asterisks* (e.g. *p99 latency*). ' +
+      'Keep any emphasis that already exists. No hashtags, no emojis, no backticks. ' +
+      'Output ONLY the rewritten text — no preamble, no explanations, no quotation ' +
+      'marks around it, no markdown code fences.';
+
+    // Feed the model clean ASCII with *markers* (not astral bold chars) so it can
+    // see and preserve the emphasis, then re-render it to Unicode bold below.
+    const input = boldUnicodeToMarkers(text);
+    const resp = await llm.invoke([new SystemMessage(system), new HumanMessage(input)]);
+    await CreditService.recordLangChain(llm.model, resp);
+
+    let out = llmText(resp.content).trim();
+    // Defensively strip wrapping fences/quotes the model may add.
+    out = out.replace(/^```[a-z]*\s*([\s\S]*?)\s*```$/i, '$1').trim();
+    out = out.replace(/^["“']+|["”']+$/g, '').trim();
+    // Re-apply LinkedIn formatting so *markers* become Unicode bold again.
+    return applyLinkedInFormatting(out);
+  }
+
+  /**
+   * Generates a multi-slide carousel: a short caption + N slides ({title, body}).
+   * Saves a DRAFT post with postFormat='carousel' and returns it. Does not publish.
+   */
+  static async generateCarousel(input) {
+    const {
+      linkedinUserId,
+      topic,
+      brief,
+      slideCount = 6,
+      provider,
+      colorTheme = 'dark_tech',
+      brandHandle = null,
+      source = 'manual',
+      slideStyle = 'text',
+    } = input;
+    const aiProvider = resolveProvider(provider);
+    // Image slides cost one image generation each, so cap them tighter than text.
+    const maxSlides = slideStyle === 'image' ? 8 : 10;
+    const n = Math.max(3, Math.min(maxSlides, Number(slideCount) || 6));
+
+    // Light research so slides are concrete, not generic.
+    let research = '';
+    try {
+      const results = await tavilySearch(
+        brief ? `${topic} ${brief} key facts 2026` : `${topic} key facts 2026`,
+        4
+      );
+      research = (results || [])
+        .map((r, i) => `[Source ${i + 1}] ${r.title}\n${r.content}`)
+        .join('\n\n---\n\n');
+    } catch (e) {
+      console.warn(`[Carousel] Research skipped: ${e.message}`);
+    }
+
+    const llm = getLLM({ provider: aiProvider, model: modelFor(aiProvider, 'write'), maxTokens: 2000 });
+    const system =
+      'You are an expert LinkedIn carousel writer. Produce a swipeable document carousel. ' +
+      'Return STRICT JSON only, no prose, no code fences, shaped exactly: ' +
+      '{"caption": string, "slides": [{"title": string, "body": string}]}. ' +
+      `Rules: exactly ${n} slides. Slide 1 is a strong hook (title = scroll-stopping, body = 1 line). ` +
+      'Middle slides each teach ONE concrete idea (title ≤ 6 words, body ≤ 240 chars, punchy, no markdown). ' +
+      'Last slide is a takeaway + a question/CTA. The caption is the post text (2-4 lines) that sits above the document — no hashtags.';
+    const user =
+      `Topic: ${topic}` +
+      (brief ? `\nAngle/brief: ${brief}` : '') +
+      (research ? `\n\nResearch:\n${research}` : '') +
+      `\n\nWrite the carousel as strict JSON with exactly ${n} slides.`;
+
+    const resp = await llm.invoke([new SystemMessage(system), new HumanMessage(user)]);
+    const credit = await CreditService.recordLangChain(llm.model, resp);
+
+    const raw = llmText(resp.content);
+    const parsed = safeJsonParse(raw);
+    if (!parsed || typeof parsed !== 'object') {
+      throw new Error('[Carousel] Could not parse carousel JSON.');
+    }
+
+    const slides = (Array.isArray(parsed.slides) ? parsed.slides : [])
+      .map((s) => ({
+        title: String(s.title ?? '').trim().slice(0, 80),
+        body: String(s.body ?? '').trim().slice(0, 280),
+      }))
+      .filter((s) => s.title || s.body)
+      .slice(0, n);
+    if (slides.length === 0) throw new Error('[Carousel] No slides generated.');
+
+    const caption = String(parsed.caption ?? '').trim() || topic;
+
+    let imgCost = 0;
+    let imgIn = 0;
+    let imgOut = 0;
+
+    // Image style: render each slide as an AI-generated image (infographic/SVG or
+    // diffusion, same engine as cover images) and store it on Drive. The PDF is
+    // assembled from these images at publish time.
+    if (slideStyle === 'image' && process.env.GOOGLE_DRIVE_CLIENT_ID) {
+      for (let i = 0; i < slides.length; i++) {
+        const s = slides[i];
+        const slideText = `${s.title}. ${s.body}`.slice(0, 1400);
+        try {
+          const {
+            buffer,
+            ext,
+            mimeType,
+            costUsd = 0,
+            inputTokens = 0,
+            outputTokens = 0,
+          } = await AgentService.generatePostImage(
+            s.title || topic,
+            slideText,
+            colorTheme,
+            brandHandle,
+            aiProvider
+          );
+          imgCost += costUsd;
+          imgIn += inputTokens;
+          imgOut += outputTokens;
+          const { fileId, viewUrl } = await uploadImage(
+            buffer,
+            `carousel-slide-${i + 1}-${Date.now()}.${ext}`,
+            mimeType
+          );
+          s.imageFileId = fileId;
+          s.imageUrl = viewUrl;
+        } catch (err) {
+          console.warn(`[Carousel] Slide ${i + 1} image failed: ${err.message}`);
+        }
+      }
+    }
+
+    const post = new Post({
+      linkedinUserId,
+      topic,
+      mode: 'quick',
+      source,
+      postFormat: 'carousel',
+      slideStyle,
+      brief,
+      colorTheme,
+      brandHandle: brandHandle || null,
+      content: applyLinkedInFormatting(caption),
+      slides,
+      documentTitle: topic.slice(0, 100),
+      status: 'DRAFT',
+      aiCostUsd: credit.cost + imgCost,
+      aiInputTokens: credit.input + imgIn,
+      aiOutputTokens: credit.output + imgOut,
+    });
+    await post.save();
+    await CreditService.incrementPosts(1);
+    console.log(`[Carousel] Draft ready (${slides.length} ${slideStyle} slides). Post ID: ${post._id}`);
+    return post;
+  }
+
+  /**
+   * Publishes a carousel draft: renders the slides to a PDF and posts it as a
+   * LinkedIn document. Optionally updates caption/slides first.
+   */
+  static async publishCarousel(postId, linkedinUserId, caption, slides) {
+    const post = await Post.findOne({ _id: postId, linkedinUserId });
+    if (!post) throw new Error('[Agent] Post not found.');
+    if (post.postFormat !== 'carousel') throw new Error('[Agent] Post is not a carousel.');
+
+    if (typeof caption === 'string' && caption.trim()) post.content = caption;
+    if (Array.isArray(slides) && slides.length > 0) {
+      // Merge edited title/body but PRESERVE each slide's generated image by index
+      // (editing text never silently drops the image).
+      post.slides = slides
+        .map((s, i) => ({
+          title: String(s.title ?? '').trim().slice(0, 80),
+          body: String(s.body ?? '').trim().slice(0, 280),
+          imageFileId: post.slides?.[i]?.imageFileId ?? null,
+          imageUrl: post.slides?.[i]?.imageUrl ?? null,
+        }))
+        .filter((s) => s.title || s.body || s.imageFileId);
+    }
+    if (!post.slides || post.slides.length === 0) {
+      throw new Error('[Agent] Carousel has no slides to publish.');
+    }
+
+    try {
+      let pdf;
+      if (post.slideStyle === 'image') {
+        const withImages = post.slides.filter((s) => s.imageFileId);
+        if (withImages.length === 0) {
+          throw new Error('Image carousel has no generated slide images.');
+        }
+        const buffers = [];
+        for (const s of withImages) {
+          const { buffer } = await downloadImage(s.imageFileId);
+          buffers.push(buffer);
+        }
+        pdf = await renderImageCarouselPdf(buffers);
+      } else {
+        pdf = await renderCarouselPdf(
+          post.slides.map((s) => ({ title: s.title, body: s.body })),
+          { colorTheme: post.colorTheme, brandHandle: post.brandHandle }
+        );
+      }
+      const { linkedinPostId, documentUrn } = await LinkedInService.publishDocumentPost(
+        applyLinkedInFormatting(post.content || post.topic),
+        linkedinUserId,
+        pdf,
+        post.documentTitle || post.topic
+      );
+      post.status = 'PUBLISHED';
+      post.linkedinPostId = linkedinPostId;
+      post.linkedinDocumentUrn = documentUrn;
+      post.scheduledAt = undefined;
+      post.errorMessage = '';
+      await post.save();
+      console.log(`[Agent] Carousel ${post._id} published. LinkedIn ID: ${linkedinPostId}`);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Unknown publish error.';
+      post.status = 'FAILED';
+      post.errorMessage = message;
+      await post.save();
+      console.error(`[Agent] Carousel publish failed for ${post._id}: ${message}`);
+      throw new Error(message);
+    }
+    return post;
   }
 
   /**

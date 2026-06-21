@@ -2,10 +2,17 @@ const cron = require('node-cron');
 const { Post } = require('../models/Post');
 const { LinkedInService } = require('./linkedin.service');
 const { applyLinkedInFormatting } = require('./agent.service');
+const { AutopilotService } = require('./autopilot.service');
 
 function startScheduler() {
   // Runs every minute
   cron.schedule('* * * * *', async () => {
+    // Autopilot generation runs independently of due-post publishing so a failure
+    // in one never blocks the other.
+    AutopilotService.runDue().catch((err) =>
+      console.error(`[Scheduler] Autopilot tick error: ${err.message}`)
+    );
+
     try {
       const now = new Date();
       const duePosts = await Post.find({

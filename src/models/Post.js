@@ -17,9 +17,47 @@ const PostSchema = new Schema(
       enum: ['quick', 'detailed', 'cron'],
       default: 'quick',
     },
+    // Who created the post: manual UI, the autopilot scheduler, or external cron.
+    // Autopilot drafts (source='autopilot', status='DRAFT') form the approval queue.
+    source: {
+      type: String,
+      enum: ['manual', 'autopilot', 'cron'],
+      default: 'manual',
+      index: true,
+    },
     postType: {
       type: String,
     },
+    // 'text' = normal post · 'carousel' = multi-slide PDF document post.
+    postFormat: {
+      type: String,
+      enum: ['text', 'carousel'],
+      default: 'text',
+    },
+    // Carousel slides (only when postFormat='carousel').
+    // slideStyle 'text' → pdfkit renders title/body. 'image' → each slide is an
+    // AI-generated image (imageFileId on Drive) embedded full-page in the PDF.
+    slideStyle: {
+      type: String,
+      enum: ['text', 'image'],
+      default: 'text',
+    },
+    slides: {
+      type: [
+        new Schema(
+          {
+            title: String,
+            body: String,
+            imageFileId: { type: String, default: null },
+            imageUrl: { type: String, default: null },
+          },
+          { _id: false }
+        ),
+      ],
+      default: undefined,
+    },
+    linkedinDocumentUrn: { type: String, default: null },
+    documentTitle: { type: String, default: null },
     brief: {
       type: String,
     },

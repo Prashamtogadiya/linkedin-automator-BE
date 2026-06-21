@@ -197,6 +197,58 @@ class LinkedInService {
     console.log(`[LinkedIn] Post published for user ${linkedinUserId}. Post ID: ${linkedinPostId}`);
     return { linkedinPostId, imageUrn };
   }
+
+  /**
+   * Uploads a PDF via the Documents API (2-step initializeUpload → PUT) and
+   * publishes a document ("carousel") post. Uses the same w_member_social scope
+   * as image posts. Returns { linkedinPostId, documentUrn }.
+   */
+  static async publishDocumentPost(content, linkedinUserId, pdfBuffer, title = 'Carousel') {
+    const accessToken = await LinkedInService.refreshAccessToken(linkedinUserId);
+    const tokenDoc = await Token.findOne({ linkedinUserId });
+    if (!tokenDoc) throw new Error('[LinkedIn] No stored token found for user. Cannot publish.');
+
+    const headers = {
+      Authorization: `Bearer ${accessToken}`,
+      'Content-Type': 'application/json',
+      'LinkedIn-Version': '202605',
+      'X-Restli-Protocol-Version': '2.0.0',
+    };
+
+    // Step 1: initialize document upload
+    const initResponse = await axios.post(
+      'https://api.linkedin.com/rest/documents?action=initializeUpload',
+      { initializeUploadRequest: { owner: tokenDoc.linkedInPersonUrn } },
+      { headers }
+    );
+    const { uploadUrl, document: documentUrn } = initResponse.data.value;
+
+    // Step 2: PUT the PDF bytes to the pre-signed URL
+    await axios.put(uploadUrl, pdfBuffer, {
+      headers: { 'Content-Type': 'application/octet-stream' },
+      maxBodyLength: Infinity,
+      maxContentLength: Infinity,
+    });
+
+    // Step 3: create the post referencing the uploaded document
+    const body = {
+      author: tokenDoc.linkedInPersonUrn,
+      lifecycleState: 'PUBLISHED',
+      visibility: 'PUBLIC',
+      commentary: content,
+      distribution: {
+        feedDistribution: 'MAIN_FEED',
+        targetEntities: [],
+        thirdPartyDistributionChannels: [],
+      },
+      content: { media: { id: documentUrn, title: String(title).slice(0, 100) } },
+    };
+
+    const response = await axios.post('https://api.linkedin.com/rest/posts', body, { headers });
+    const linkedinPostId = response.headers['x-restli-id'] || '';
+    console.log(`[LinkedIn] Document post published for ${linkedinUserId}. Post ID: ${linkedinPostId}`);
+    return { linkedinPostId, documentUrn };
+  }
 }
 
 module.exports = { LinkedInService };

@@ -1,4 +1,5 @@
 const { AgentService } = require('../services/agent.service');
+const { AutopilotService } = require('../services/autopilot.service');
 const { Post } = require('../models/Post');
 const { uploadImage, downloadImage } = require('../services/googleDrive.service');
 const {
@@ -8,6 +9,11 @@ const {
   rescheduleSchema,
   updatePostSchema,
   cronTriggerSchema,
+  aiHooksSchema,
+  aiTransformSchema,
+  autopilotSchema,
+  carouselGenerateSchema,
+  carouselPublishSchema,
 } = require('../validations/zodSchemas');
 const { ZodError } = require('zod');
 
@@ -296,6 +302,91 @@ const getQueue = async (req, res) => {
   }
 };
 
+/** POST /api/agent/ai/hooks — generate scroll-stopping opening lines for a topic. */
+const aiHooks = async (req, res) => {
+  try {
+    const parsed = aiHooksSchema.parse(req.body);
+    const hooks = await AgentService.generateHooks(parsed);
+    res.status(200).json({ success: true, data: hooks });
+  } catch (error) {
+    handleError(res, error, 'aiHooks');
+  }
+};
+
+/** POST /api/agent/ai/transform — rewrite a snippet per a named action. */
+const aiTransform = async (req, res) => {
+  try {
+    const parsed = aiTransformSchema.parse(req.body);
+    const text = await AgentService.transformText(parsed);
+    res.status(200).json({ success: true, data: { text } });
+  } catch (error) {
+    handleError(res, error, 'aiTransform');
+  }
+};
+
+/** POST /api/agent/carousel/generate — generate a multi-slide carousel draft. */
+const generateCarousel = async (req, res) => {
+  try {
+    const linkedinUserId = getLinkedInUserId(req);
+    const parsed = carouselGenerateSchema.parse(req.body);
+    const post = await AgentService.generateCarousel({ linkedinUserId, ...parsed });
+    res.status(200).json({ success: true, message: 'Carousel draft generated.', data: post.toObject() });
+  } catch (error) {
+    handleError(res, error, 'generateCarousel');
+  }
+};
+
+/** POST /api/agent/:postId/publish-carousel — render slides to PDF and publish as a document. */
+const publishCarousel = async (req, res) => {
+  try {
+    const linkedinUserId = getLinkedInUserId(req);
+    const parsed = carouselPublishSchema.parse(req.body);
+    const post = await AgentService.publishCarousel(
+      String(req.params.postId),
+      linkedinUserId,
+      parsed.caption,
+      parsed.slides
+    );
+    res.status(200).json({ success: true, message: 'Carousel published.', data: post.toObject() });
+  } catch (error) {
+    handleError(res, error, 'publishCarousel');
+  }
+};
+
+/** GET /api/agent/autopilot — current user's autopilot config. */
+const getAutopilot = async (req, res) => {
+  try {
+    const linkedinUserId = getLinkedInUserId(req);
+    const cfg = await AutopilotService.getConfig(linkedinUserId);
+    res.status(200).json({ success: true, data: cfg.toObject() });
+  } catch (error) {
+    handleError(res, error, 'getAutopilot');
+  }
+};
+
+/** PUT /api/agent/autopilot — update autopilot config. */
+const updateAutopilot = async (req, res) => {
+  try {
+    const linkedinUserId = getLinkedInUserId(req);
+    const parsed = autopilotSchema.parse(req.body);
+    const cfg = await AutopilotService.saveConfig(linkedinUserId, parsed);
+    res.status(200).json({ success: true, message: 'Autopilot updated.', data: cfg.toObject() });
+  } catch (error) {
+    handleError(res, error, 'updateAutopilot');
+  }
+};
+
+/** GET /api/agent/autopilot/pending — autopilot drafts awaiting approval. */
+const getAutopilotPending = async (req, res) => {
+  try {
+    const linkedinUserId = getLinkedInUserId(req);
+    const posts = await AutopilotService.getPending(linkedinUserId);
+    res.status(200).json({ success: true, data: posts });
+  } catch (error) {
+    handleError(res, error, 'getAutopilotPending');
+  }
+};
+
 /** POST /api/agent/cron — external cron trigger (secret-protected). */
 const cronTrigger = async (req, res) => {
   try {
@@ -329,4 +420,11 @@ module.exports = {
   regenerateImage,
   uploadPostImage,
   serveImage,
+  aiHooks,
+  aiTransform,
+  getAutopilot,
+  updateAutopilot,
+  getAutopilotPending,
+  generateCarousel,
+  publishCarousel,
 };

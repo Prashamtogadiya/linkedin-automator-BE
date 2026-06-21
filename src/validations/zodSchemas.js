@@ -53,6 +53,62 @@ const cronTriggerSchema = z.object({
   linkedinUserId: z.string({ required_error: 'linkedinUserId is required.' }),
 });
 
+const TRANSFORM_ACTIONS = [
+  'shorten',
+  'expand',
+  'punch_up',
+  'add_cta',
+  'fix_grammar',
+  'professional',
+  'casual',
+];
+
+const aiHooksSchema = z.object({
+  topic: topicField,
+  postType: z.string().max(60).optional(),
+  provider: z.enum(['claude', 'free']).optional(),
+});
+
+const aiTransformSchema = z.object({
+  text: z.string({ required_error: 'text is required.' }).min(1).max(5000),
+  action: z.enum(TRANSFORM_ACTIONS, { required_error: 'action is required.' }),
+  provider: z.enum(['claude', 'free']).optional(),
+});
+
+const carouselGenerateSchema = z.object({
+  topic: topicField,
+  brief: z.string().max(2000).optional(),
+  slideCount: z.number().int().min(3).max(10).optional(),
+  slideStyle: z.enum(['text', 'image']).optional(),
+  provider: z.enum(['claude', 'free']).optional(),
+  colorTheme: z.enum(VALID_COLOR_THEMES).optional(),
+  brandHandle: z.string().max(50).optional(),
+});
+
+const slideSchema = z.object({
+  title: z.string().max(80).optional(),
+  body: z.string().max(280).optional(),
+});
+
+const carouselPublishSchema = z.object({
+  caption: z.string().max(5000).optional(),
+  slides: z.array(slideSchema).max(10).optional(),
+});
+
+const autopilotSchema = z.object({
+  enabled: z.boolean().optional(),
+  daysOfWeek: z.array(z.number().int().min(0).max(6)).max(7).optional(),
+  hour: z.number().int().min(0).max(23).optional(),
+  minute: z.number().int().min(0).max(59).optional(),
+  tzOffset: z.number().int().min(-840).max(840).optional(),
+  mode: z.enum(['approval', 'auto_publish']).optional(),
+  provider: z.enum(['claude', 'free']).optional(),
+  postType: z.string().max(60).optional(),
+  generateImage: z.boolean().optional(),
+  colorTheme: z.enum(VALID_COLOR_THEMES).optional(),
+  brandHandle: z.string().max(50).nullable().optional(),
+});
+
 module.exports = {
   generateSchema,
   publishSchema,
@@ -60,4 +116,10 @@ module.exports = {
   rescheduleSchema,
   updatePostSchema,
   cronTriggerSchema,
+  aiHooksSchema,
+  aiTransformSchema,
+  autopilotSchema,
+  carouselGenerateSchema,
+  carouselPublishSchema,
+  TRANSFORM_ACTIONS,
 };
