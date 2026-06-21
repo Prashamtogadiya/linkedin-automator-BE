@@ -3,9 +3,12 @@ const sharp = require('sharp');
 const { SystemMessage, HumanMessage } = require('@langchain/core/messages');
 const { Post } = require('../models/Post');
 const { TrendingCache } = require('../models/TrendingCache');
-const { getAnthropicLLM } = require('../config/anthropic');
+const { getLLM, llmDirect, resolveProvider, modelFor } = require('../config/llm');
 const { Resvg } = require('@resvg/resvg-js');
 const {
+  FREE_MODEL_DISCIPLINE,
+  COMBINED_WRITER_SYSTEM_PROMPT,
+  INFOGRAPHIC_CONTENT_SYSTEM_PROMPT,
   WRITER_SYSTEM_PROMPT,
   CRITIC_SYSTEM_PROMPT,
   HUMANIZER_SYSTEM_PROMPT,
@@ -18,6 +21,7 @@ const {
 } = require('../constants/systemPrompts');
 const { LinkedInService } = require('./linkedin.service');
 const { generateImage } = require('./huggingface.service');
+const { buildInfographicSvg } = require('./infographic.service');
 const { uploadImage, deleteImage } = require('./googleDrive.service');
 const CreditService = require('./credit.service');
 
@@ -159,41 +163,6 @@ function parseTrendingTopics(text) {
     .slice(0, 5);
 }
 
-/**
- * Calls the Anthropic Messages API directly (bypassing LangChain) so we have
- * full control over the request body. LangChain's ChatAnthropic injects a
- * `top_p: -1` sentinel that newer models (Opus 4.8, Sonnet 4.6) reject with a
- * 400 — calling the REST API ourselves avoids that and unlocks Opus 4.8.
- * No sampling params are sent (Opus 4.7+/Fable reject them).
- */
-async function anthropicDirect({ model, system, user, maxTokens = 8192 }) {
-  const apiKey = process.env.ANTHROPIC_API_KEY;
-  if (!apiKey) throw new Error('[Anthropic] ANTHROPIC_API_KEY is not defined.');
-
-  const response = await axios.post(
-    'https://api.anthropic.com/v1/messages',
-    {
-      model,
-      max_tokens: maxTokens,
-      system,
-      messages: [{ role: 'user', content: user }],
-    },
-    {
-      headers: {
-        'x-api-key': apiKey,
-        'anthropic-version': '2023-06-01',
-        'content-type': 'application/json',
-      },
-      timeout: 120000,
-    }
-  );
-
-  const blocks = response.data?.content ?? [];
-  const text = blocks.map((b) => (b.type === 'text' ? b.text : '')).join('');
-  // Return usage so the caller can price this call (no credit endpoint exists).
-  return { text, usage: response.data?.usage ?? {}, model: response.data?.model ?? model };
-}
-
 // LinkedIn has no native markdown — convert *asterisk* bold markers to Unicode
 // sans-serif bold characters so bold actually renders in the LinkedIn feed.
 function toBoldUnicode(text) {
@@ -288,7 +257,8 @@ class AgentService {
    * The user reviews/edits the content, then calls publish or schedule.
    */
   static async generateDraft(input) {
-    const { linkedinUserId, mode, topic, postType, brief, generateImage = false, colorTheme = 'dark_tech', brandHandle = null } = input;
+    const { linkedinUserId, mode, topic, postType, brief, generateImage = false, colorTheme = 'dark_tech', brandHandle = null, provider } = input;
+    const aiProvider = resolveProvider(provider);
 
     const post = new Post({
       linkedinUserId,
@@ -301,7 +271,7 @@ class AgentService {
       status: 'DRAFT',
     });
     await post.save();
-    console.log(`[Agent] Draft generation started | User: ${linkedinUserId} | Mode: ${mode} | Topic: "${topic}"`);
+    console.log(`[Agent] Draft generation started | User: ${linkedinUserId} | Mode: ${mode} | Provider: ${aiProvider} | Topic: "${topic}"`);
 
     // Step 1: Research
     const searchQuery = brief
@@ -317,9 +287,13 @@ class AgentService {
     await post.save();
     console.log(`[Agent] Research complete. ${results.length} sources.`);
 
-    const llm = getAnthropicLLM();
+    const llm = getLLM({ provider: aiProvider });
 
-    // Track Anthropic spend for this post (sum of every LLM call below + image).
+    // Open models drift without extra discipline — bolt on the corrective block
+    // for the writer/critic/humanizer only when NOT running on Claude.
+    const disc = aiProvider === 'claude' ? '' : FREE_MODEL_DISCIPLINE;
+
+    // Track Anthropic spend for this post (Groq/free calls record $0) (sum of every LLM call below + image).
     let postCostUsd = 0;
     let postInputTokens = 0;
     let postOutputTokens = 0;
@@ -330,36 +304,53 @@ class AgentService {
       postOutputTokens += c.output;
     };
 
-    // Step 2: Writer
     const typeHint = postType ? `\n\nDesired post style: ${postType}.` : '';
     const briefHint = brief ? `\n\nAuthor's brief / angle to honor: ${brief}` : '';
 
-    const writerResponse = await llm.invoke([
-      new SystemMessage(WRITER_SYSTEM_PROMPT),
-      new HumanMessage(
-        `Research data on "${topic}":\n\n${rawResearch}${typeHint}${briefHint}\n\nWrite a LinkedIn post based on this research.`
-      ),
-    ]);
-    await track(writerResponse);
-    const draft = llmText(writerResponse.content);
+    let humanizedRaw;
+    if (aiProvider === 'claude') {
+      // Claude path: three specialised passes (write → critic → humanize).
+      const writerResponse = await llm.invoke([
+        new SystemMessage(WRITER_SYSTEM_PROMPT),
+        new HumanMessage(
+          `Research data on "${topic}":\n\n${rawResearch}${typeHint}${briefHint}\n\nWrite a LinkedIn post based on this research.`
+        ),
+      ]);
+      await track(writerResponse);
+      const draft = llmText(writerResponse.content);
 
-    // Step 3: Critic
-    const criticResponse = await llm.invoke([
-      new SystemMessage(CRITIC_SYSTEM_PROMPT),
-      new HumanMessage(
-        `Here is the draft LinkedIn post to audit and polish:\n\n${draft}\n\nOriginal research data for fact-checking:\n\n${rawResearch}`
-      ),
-    ]);
-    await track(criticResponse);
-    const polished = llmText(criticResponse.content);
+      const criticResponse = await llm.invoke([
+        new SystemMessage(CRITIC_SYSTEM_PROMPT),
+        new HumanMessage(
+          `Here is the draft LinkedIn post to audit and polish:\n\n${draft}\n\nOriginal research data for fact-checking:\n\n${rawResearch}`
+        ),
+      ]);
+      await track(criticResponse);
+      const polished = llmText(criticResponse.content);
 
-    // Step 4: Humanizer
-    const humanizerResponse = await llm.invoke([
-      new SystemMessage(HUMANIZER_SYSTEM_PROMPT),
-      new HumanMessage(`Polish the voice of this post — keep ALL formatting (bullets, bold, blank lines) exactly as-is, only improve naturalness of language:\n\n${polished}`),
-    ]);
-    await track(humanizerResponse);
-    const humanizedRaw = llmText(humanizerResponse.content);
+      const humanizerResponse = await llm.invoke([
+        new SystemMessage(HUMANIZER_SYSTEM_PROMPT),
+        new HumanMessage(`Polish the voice of this post — keep ALL formatting (bullets, bold, blank lines) exactly as-is, only improve naturalness of language:\n\n${polished}`),
+      ]);
+      await track(humanizerResponse);
+      humanizedRaw = llmText(humanizerResponse.content);
+    } else {
+      // Free path: ONE high-quality combined pass on the strongest free model
+      // (gpt-oss-120b). It writes + self-critiques + humanizes at once — better
+      // quality than three weak passes, and it fits the free TPM budget.
+      // Budget headroom: gpt-oss spends some tokens on hidden reasoning, so give
+      // it enough that the actual post is never truncated (still well under TPM).
+      const writeLlm = getLLM({ provider: aiProvider, model: modelFor(aiProvider, 'write'), maxTokens: 2400 });
+      const writerResponse = await writeLlm.invoke([
+        new SystemMessage(COMBINED_WRITER_SYSTEM_PROMPT + disc),
+        new HumanMessage(
+          `Research data on "${topic}":\n\n${rawResearch}${typeHint}${briefHint}\n\nWrite the finished, publish-ready LinkedIn post (4-5 short paragraphs).`
+        ),
+      ]);
+      const wc = await CreditService.recordLangChain(writeLlm.model, writerResponse);
+      postCostUsd += wc.cost; postInputTokens += wc.input; postOutputTokens += wc.output;
+      humanizedRaw = llmText(writerResponse.content);
+    }
     const finalContent = applyLinkedInFormatting(humanizedRaw);
 
     // Step 5: Hashtag generator — use raw text so model sees readable ASCII, not Unicode bold chars
@@ -405,9 +396,10 @@ class AgentService {
     // Stage 6+7: Image generation — only when the user explicitly opts in.
     if (generateImage && process.env.GOOGLE_DRIVE_CLIENT_ID) {
       try {
-        const firstParagraph = finalContent.split('\n\n')[0] ?? finalContent.slice(0, 300);
+        // Pass the whole post (capped) so the infographic content is specific.
+        const postExcerpt = finalContent.slice(0, 1400);
         const { imagePrompt, buffer, ext, mimeType, costUsd = 0, inputTokens = 0, outputTokens = 0 } =
-          await AgentService.generatePostImage(topic, firstParagraph, colorTheme, brandHandle);
+          await AgentService.generatePostImage(topic, postExcerpt, colorTheme, brandHandle, aiProvider);
         postCostUsd += costUsd;
         postInputTokens += inputTokens;
         postOutputTokens += outputTokens;
@@ -547,8 +539,9 @@ class AgentService {
    * Fallback: diffusion model (FLUX/Pollinations) abstract art if SVG fails.
    * Returns { imagePrompt, buffer, ext, mimeType }.
    */
-  static async generatePostImage(topic, firstParagraph, colorTheme = 'dark_tech', brandHandle = null) {
+  static async generatePostImage(topic, firstParagraph, colorTheme = 'dark_tech', brandHandle = null, provider) {
     const theme = COLOR_THEMES[colorTheme] || COLOR_THEMES.dark_tech;
+    const aiProvider = resolveProvider(provider);
 
     // Accumulate Anthropic spend across whichever image path(s) run.
     let imgCostUsd = 0;
@@ -560,42 +553,66 @@ class AgentService {
     // SVG path (and fall back to diffusion only if SVG generation fails).
     const useDiffusion = DIFFUSION_THEMES.has(colorTheme);
 
-    // Primary: rich SVG infographic — needs a large output budget and a bit more
-    // creativity, so use a dedicated high-token LLM instance.
+    // Primary: SVG infographic. Two strategies depending on the model's ability
+    // to do absolute layout:
+    //   • claude → model writes the full SVG freehand (strong spatial reasoning).
+    //   • free   → model writes only structured JSON CONTENT; we render the SVG
+    //              in code with fixed positions + text wrapping, so a weaker model
+    //              can never produce overlapping/overflowing layouts.
     if (!useDiffusion) try {
-      // Opus 4.8 = strongest design/layout reasoning → best infographics.
-      // Called via direct REST (not LangChain) to avoid the top_p sentinel 400.
-      const cornerHandleLine = brandHandle
-        ? `Corner handle: "${brandHandle}"`
-        : 'Corner handle: none — omit the brand chip entirely, do not invent one';
+      let svg;
 
-      const svgResult = await anthropicDirect({
-        model: 'claude-opus-4-8',
-        system: getSvgInfographicPrompt(colorTheme),
-        user: `Topic: ${topic}\n\nFirst paragraph: ${firstParagraph}\n\n${cornerHandleLine}`,
-        maxTokens: 8192,
-      });
-      const svgCost = await CreditService.recordUsage(svgResult.model, svgResult.usage);
-      imgCostUsd += svgCost.cost;
-      imgInputTokens += svgCost.input;
-      imgOutputTokens += svgCost.output;
-      let svg = svgResult.text.trim();
+      if (aiProvider === 'claude') {
+        const cornerHandleLine = brandHandle
+          ? `Corner handle: "${brandHandle}"`
+          : 'Corner handle: none — omit the brand chip entirely, do not invent one';
 
-      // Strip accidental code fences / leading prose; keep only the <svg>...</svg>
-      const match = svg.match(/<svg[\s\S]*<\/svg>/i);
-      if (!match) throw new Error('Model did not return valid SVG.');
-      svg = match[0];
+        const svgResult = await llmDirect({
+          provider: aiProvider,
+          model: modelFor(aiProvider, 'svg'),
+          system: getSvgInfographicPrompt(colorTheme),
+          user: `Topic: ${topic}\n\nFirst paragraph: ${firstParagraph}\n\n${cornerHandleLine}`,
+          maxTokens: 8192,
+        });
+        const svgCost = await CreditService.recordUsage(svgResult.model, svgResult.usage);
+        imgCostUsd += svgCost.cost;
+        imgInputTokens += svgCost.input;
+        imgOutputTokens += svgCost.output;
+
+        const match = svgResult.text.trim().match(/<svg[\s\S]*<\/svg>/i);
+        if (!match) throw new Error('Model did not return valid SVG.');
+        svg = match[0];
+      } else {
+        // Free path: model writes structured JSON content (on the strong write
+        // model for depth), code renders the layout. Feed it the full post so the
+        // cards/flow are specific, not generic.
+        const jsonResult = await llmDirect({
+          provider: aiProvider,
+          model: modelFor(aiProvider, 'write'),
+          system: INFOGRAPHIC_CONTENT_SYSTEM_PROMPT,
+          user: `Topic: ${topic}\n\nPost:\n${firstParagraph}`,
+          maxTokens: 1200,
+        });
+        const jc = await CreditService.recordUsage(jsonResult.model, jsonResult.usage);
+        imgCostUsd += jc.cost;
+        imgInputTokens += jc.input;
+        imgOutputTokens += jc.output;
+
+        const blob = jsonResult.text.match(/\{[\s\S]*\}/);
+        if (!blob) throw new Error('Model did not return infographic JSON.');
+        const content = JSON.parse(blob[0]);
+        if (brandHandle) content.brandHandle = brandHandle;
+        svg = buildInfographicSvg(content, colorTheme);
+      }
 
       // Render at 2x the 1200-wide canvas for crisp, retina-quality text.
-      // Use theme's background color for any transparent pixel areas.
       const resvg = new Resvg(svg, {
         fitTo: { mode: 'width', value: 2400 },
         background: theme.resvgBackground,
       });
-      const pngData = resvg.render();
-      const buffer = pngData.asPng();
+      const buffer = resvg.render().asPng();
 
-      console.log(`[Agent] SVG infographic rendered (theme: ${theme.name}).`);
+      console.log(`[Agent] SVG infographic rendered (theme: ${theme.name}, provider: ${aiProvider}).`);
       return {
         imagePrompt: svg,
         buffer,
@@ -614,7 +631,7 @@ class AgentService {
     const diffusionSystemPrompt = useDiffusion
       ? CARTOON_IMAGE_PROMPT_SYSTEM_PROMPT
       : IMAGE_PROMPT_SYSTEM_PROMPT;
-    const llm = getAnthropicLLM();
+    const llm = getLLM({ provider: aiProvider });
     const promptResponse = await llm.invoke([
       new SystemMessage(diffusionSystemPrompt),
       new HumanMessage(`Topic: ${topic}\n\nFirst paragraph: ${firstParagraph}`),
@@ -720,7 +737,7 @@ class AgentService {
         .map((r, i) => `[Source ${i + 1}] ${r.title}\nURL: ${r.url}\n${r.content}`)
         .join('\n\n---\n\n');
 
-      const llm = getAnthropicLLM();
+      const llm = getLLM({});
       const response = await llm.invoke([
         new SystemMessage(TRENDING_SYSTEM_PROMPT),
         new HumanMessage(`Web research:\n\n${rawResearch}\n\nReturn the 5 trending topics as strict JSON.`),
@@ -781,8 +798,8 @@ class AgentService {
    * Full autonomous pipeline for cron: generate draft then publish immediately.
    * Used by the GitHub Actions cron route.
    */
-  static async runPipeline(topic, linkedinUserId, scheduledAt) {
-    const post = await AgentService.generateDraft({ linkedinUserId, mode: 'cron', topic });
+  static async runPipeline(topic, linkedinUserId, scheduledAt, provider) {
+    const post = await AgentService.generateDraft({ linkedinUserId, mode: 'cron', topic, provider });
 
     if (scheduledAt) {
       return AgentService.schedulePost(String(post._id), linkedinUserId, scheduledAt);

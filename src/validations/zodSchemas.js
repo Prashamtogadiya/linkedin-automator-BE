@@ -16,6 +16,7 @@ const generateSchema = z
     generateImage: z.boolean().optional(),
     colorTheme: z.enum(VALID_COLOR_THEMES).optional(),
     brandHandle: z.string().max(50).optional(),
+    provider: z.enum(['claude', 'free']).optional(),
   })
   .refine((data) => data.mode !== 'detailed' || (data.brief && data.brief.trim().length >= 10), {
     message: 'Detailed mode requires a brief of at least 10 characters.',

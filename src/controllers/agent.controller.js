@@ -69,6 +69,7 @@ const generate = async (req, res) => {
       generateImage: parsed.generateImage ?? false,
       colorTheme: parsed.colorTheme ?? 'dark_tech',
       brandHandle: parsed.brandHandle ?? null,
+      provider: parsed.provider,
     });
 
     res.status(200).json({ success: true, message: 'Draft generated.', data: post.toObject() });
@@ -142,11 +143,12 @@ const regenerateImage = async (req, res) => {
       return;
     }
 
-    const firstParagraph = post.content.split('\n\n')[0] ?? post.content.slice(0, 300);
+    const firstParagraph = post.content.slice(0, 1400);
     const colorTheme = req.body?.colorTheme || post.colorTheme || 'dark_tech';
     const brandHandle = req.body?.brandHandle !== undefined ? req.body.brandHandle : (post.brandHandle || null);
+    const provider = req.body?.provider;
     const { imagePrompt, buffer, ext, mimeType, costUsd = 0, inputTokens = 0, outputTokens = 0 } =
-      await AgentService.generatePostImage(post.topic, firstParagraph, colorTheme, brandHandle);
+      await AgentService.generatePostImage(post.topic, firstParagraph, colorTheme, brandHandle, provider);
     const { fileId, viewUrl } = await uploadImage(buffer, `post-${post._id}-${Date.now()}.${ext}`, mimeType);
 
     post.imageGoogleDriveId = fileId;

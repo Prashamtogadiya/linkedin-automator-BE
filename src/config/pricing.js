@@ -44,6 +44,18 @@ function ratesFor(model) {
  * cache_creation_input_tokens, cache_read_input_tokens.
  */
 function costOfUsage(model, usage = {}) {
+  // Free providers (Groq etc.) are not Anthropic-priced — never charge credit
+  // for them. Anthropic model ids all start with "claude-".
+  if (model && !String(model).startsWith('claude')) {
+    return {
+      cost: 0,
+      input: usage.input_tokens || usage.prompt_tokens || 0,
+      output: usage.output_tokens || usage.completion_tokens || 0,
+      cacheWrite: 0,
+      cacheRead: 0,
+    };
+  }
+
   const r = ratesFor(model);
   const input = usage.input_tokens || 0;
   const output = usage.output_tokens || 0;
