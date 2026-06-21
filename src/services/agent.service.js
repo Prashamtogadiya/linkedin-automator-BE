@@ -312,6 +312,37 @@ class AgentService {
    * Saves the post as DRAFT and returns it WITHOUT publishing.
    * The user reviews/edits the content, then calls publish or schedule.
    */
+  /**
+   * Creates a DRAFT post from hand-written content (Prompt Studio) — no research,
+   * no AI pipeline, no credit. Content is run through LinkedIn formatting so
+   * *markers* render as Unicode bold. Topic is derived from the text if absent.
+   */
+  static async createManualPost({ linkedinUserId, content, topic, hashtags = [], colorTheme = 'dark_tech', brandHandle = null }) {
+    const formatted = applyLinkedInFormatting(String(content).trim());
+    const derivedTopic = (topic && topic.trim())
+      || formatted.replace(/\s+/g, ' ').trim().slice(0, 80)
+      || 'LinkedIn post';
+    const cleanTags = (Array.isArray(hashtags) ? hashtags : [])
+      .map((t) => String(t).trim())
+      .filter(Boolean)
+      .map((t) => (t.startsWith('#') ? t : `#${t}`));
+
+    const post = new Post({
+      linkedinUserId,
+      topic: derivedTopic,
+      mode: 'quick',
+      source: 'manual',
+      content: formatted,
+      hashtags: cleanTags,
+      colorTheme,
+      brandHandle: brandHandle || null,
+      status: 'DRAFT',
+    });
+    await post.save();
+    console.log(`[Agent] Manual draft created | User: ${linkedinUserId} | Topic: "${derivedTopic}"`);
+    return post;
+  }
+
   static async generateDraft(input) {
     const { linkedinUserId, mode, topic, postType, brief, generateImage = false, colorTheme = 'dark_tech', brandHandle = null, provider, source = 'manual' } = input;
     const aiProvider = resolveProvider(provider);
@@ -909,14 +940,25 @@ class AgentService {
     };
     const instruction = INSTRUCTIONS[action] || INSTRUCTIONS.punch_up;
 
+    // 'format' IMPOSES structure on raw pasted text (the others preserve it).
     const system =
-      `You are a LinkedIn writing assistant. ${instruction} ` +
-      'PRESERVE FORMATTING: keep the blank lines between paragraphs, keep paragraphs ' +
-      'short (1-3 sentences each — never merge into one long block), and keep the ' +
-      'important term in each paragraph bold using *single asterisks* (e.g. *p99 latency*). ' +
-      'Keep any emphasis that already exists. No hashtags, no emojis, no backticks. ' +
-      'Output ONLY the rewritten text — no preamble, no explanations, no quotation ' +
-      'marks around it, no markdown code fences.';
+      action === 'format'
+        ? 'You are a LinkedIn writing assistant. The input is raw, unformatted post text. ' +
+          'REFORMAT it for maximum impact and scannability WITHOUT inventing new facts or ' +
+          'changing the meaning. Rules: open with a single strong one-line hook that stands ' +
+          'alone; break the body into short paragraphs of 1-3 sentences each, separated by ' +
+          'blank lines (never one dense block); bold the single most important term in each ' +
+          'paragraph using *single asterisks* (e.g. *rate limiting*); tighten weak/filler ' +
+          'phrasing so every line earns its place; end with one crisp takeaway or question on ' +
+          'its own line. No hashtags, no emojis, no backticks. Output ONLY the reformatted ' +
+          'text — no preamble, no explanations, no quotation marks, no markdown code fences.'
+        : `You are a LinkedIn writing assistant. ${instruction} ` +
+          'PRESERVE FORMATTING: keep the blank lines between paragraphs, keep paragraphs ' +
+          'short (1-3 sentences each — never merge into one long block), and keep the ' +
+          'important term in each paragraph bold using *single asterisks* (e.g. *p99 latency*). ' +
+          'Keep any emphasis that already exists. No hashtags, no emojis, no backticks. ' +
+          'Output ONLY the rewritten text — no preamble, no explanations, no quotation ' +
+          'marks around it, no markdown code fences.';
 
     // Feed the model clean ASCII with *markers* (not astral bold chars) so it can
     // see and preserve the emphasis, then re-render it to Unicode bold below.
@@ -985,6 +1027,7 @@ class AgentService {
       brandHandle = null,
       source = 'manual',
       slideStyle = 'text',
+      captionLength = 'short',
     } = input;
     const aiProvider = resolveProvider(provider);
     // Image slides cost one image generation each, so cap them tighter than text.
@@ -1018,7 +1061,9 @@ class AgentService {
       '- Every slide carries a specific detail from the research — prefer the exact term ("covering index", "p99", "INCR + TTL") over the vague one ("performance", "a counter").\n' +
       '- Slides build on each other in order — a real progression, not 6 disconnected facts.\n' +
       '- No buzzwords (game-changer, leverage, unlock, seamless, robust, powerful). No emojis. No hashtags. No markdown. No backticks. Invent no numbers.\n\n' +
-      'CAPTION: the post text (2-4 short lines) that sits above the document — a hook that earns the swipe. No hashtags.';
+      (captionLength === 'detailed'
+        ? 'CAPTION: the post text that sits above the document — 4-6 short lines across 2 small paragraphs: the hook, plus one extra line of concrete context (the why-it-matters or the specific stakes) that earns the swipe. Still tight, NOT a full article. No hashtags.'
+        : 'CAPTION: the post text (2-4 short lines) that sits above the document — a hook that earns the swipe. No hashtags.');
     // Open models drift into prose/reasoning — hard-pin JSON-only output.
     const sys =
       aiProvider === 'claude'

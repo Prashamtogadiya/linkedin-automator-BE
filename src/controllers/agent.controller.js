@@ -14,6 +14,7 @@ const {
   autopilotSchema,
   carouselGenerateSchema,
   carouselPublishSchema,
+  manualCreateSchema,
 } = require('../validations/zodSchemas');
 const { ZodError } = require('zod');
 
@@ -81,6 +82,18 @@ const generate = async (req, res) => {
     res.status(200).json({ success: true, message: 'Draft generated.', data: post.toObject() });
   } catch (error) {
     handleError(res, error, 'generate');
+  }
+};
+
+/** POST /api/agent/manual — create a DRAFT from hand-written content (Prompt Studio, no AI). */
+const createManual = async (req, res) => {
+  try {
+    const linkedinUserId = getLinkedInUserId(req);
+    const parsed = manualCreateSchema.parse(req.body);
+    const post = await AgentService.createManualPost({ linkedinUserId, ...parsed });
+    res.status(201).json({ success: true, message: 'Draft created.', data: post.toObject() });
+  } catch (error) {
+    handleError(res, error, 'createManual');
   }
 };
 
@@ -408,6 +421,7 @@ const cronTrigger = async (req, res) => {
 module.exports = {
   getTrending,
   generate,
+  createManual,
   publish,
   schedule,
   reschedule,

@@ -2,6 +2,7 @@ const { Router } = require('express');
 const {
   getTrending,
   generate,
+  createManual,
   publish,
   schedule,
   reschedule,
@@ -38,6 +39,7 @@ router.get('/trending', requireAuth, getTrending);
 
 // Auth + LinkedIn required
 router.post('/generate', requireAuth, requireLinkedIn, generate);
+router.post('/manual', requireAuth, requireLinkedIn, createManual);
 router.post('/ai/hooks', requireAuth, requireLinkedIn, aiHooks);
 router.post('/ai/transform', requireAuth, requireLinkedIn, aiTransform);
 router.post('/carousel/generate', requireAuth, requireLinkedIn, generateCarousel);

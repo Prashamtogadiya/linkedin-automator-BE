@@ -58,16 +58,43 @@ class AutopilotService {
    */
   static async pickTopic(linkedinUserId) {
     const { topics } = await AgentService.getTrendingTopics();
+    // Recency-ordered list of this user's past topics (index 0 = most recent).
     const recent = await Post.find({ linkedinUserId })
       .sort({ createdAt: -1 })
-      .limit(20)
+      .limit(60)
       .select('topic')
       .lean();
-    const used = new Set(recent.map((p) => (p.topic || '').toLowerCase().trim()));
+    const usedList = recent.map((p) => (p.topic || '').toLowerCase().trim()).filter(Boolean);
 
-    const fresh = (topics || []).find((t) => t.title && !used.has(t.title.toLowerCase().trim()));
+    const norm = (s) => String(s || '').toLowerCase().trim();
+    // A title counts as "used" on exact match OR clear substring overlap, so we
+    // don't re-post a near-duplicate phrasing of a recent topic.
+    const isUsed = (title) => {
+      const t = norm(title);
+      if (!t) return true;
+      return usedList.some((u) => u === t || (u.length > 8 && t.length > 8 && (u.includes(t) || t.includes(u))));
+    };
+
+    // Prefer the first trending topic the user hasn't covered recently.
+    const fresh = (topics || []).find((t) => t.title && !isUsed(t.title));
     if (fresh) return fresh.title;
-    if (topics && topics.length) return topics[0].title;
+
+    // Every trending topic was used recently → rotate to the one used LONGEST ago
+    // (highest recency index) instead of repeating the most recent one.
+    if (topics && topics.length) {
+      let best = null;
+      let bestRank = -1;
+      for (const t of topics) {
+        if (!t.title) continue;
+        const idx = usedList.indexOf(norm(t.title)); // 0 = most recent, -1 = unseen
+        const rank = idx === -1 ? Infinity : idx;
+        if (rank > bestRank) {
+          bestRank = rank;
+          best = t.title;
+        }
+      }
+      if (best) return best;
+    }
     return 'A practical engineering lesson from this week';
   }
 

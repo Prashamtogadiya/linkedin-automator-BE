@@ -61,6 +61,7 @@ const TRANSFORM_ACTIONS = [
   'fix_grammar',
   'professional',
   'casual',
+  'format',
 ];
 
 const aiHooksSchema = z.object({
@@ -80,6 +81,7 @@ const carouselGenerateSchema = z.object({
   brief: z.string().max(2000).optional(),
   slideCount: z.number().int().min(3).max(10).optional(),
   slideStyle: z.enum(['text', 'image']).optional(),
+  captionLength: z.enum(['short', 'detailed']).optional(),
   provider: z.enum(['claude', 'free']).optional(),
   colorTheme: z.enum(VALID_COLOR_THEMES).optional(),
   brandHandle: z.string().max(50).optional(),
@@ -93,6 +95,15 @@ const slideSchema = z.object({
 const carouselPublishSchema = z.object({
   caption: z.string().max(5000).optional(),
   slides: z.array(slideSchema).max(10).optional(),
+});
+
+// Create a post from hand-written content (Prompt Studio) — no AI pipeline.
+const manualCreateSchema = z.object({
+  content: z.string({ required_error: 'content is required.' }).min(1).max(5000),
+  topic: z.string().max(500).optional(),
+  hashtags: z.array(z.string().max(60)).max(15).optional(),
+  colorTheme: z.enum(VALID_COLOR_THEMES).optional(),
+  brandHandle: z.string().max(50).optional(),
 });
 
 const autopilotSchema = z.object({
@@ -121,5 +132,6 @@ module.exports = {
   autopilotSchema,
   carouselGenerateSchema,
   carouselPublishSchema,
+  manualCreateSchema,
   TRANSFORM_ACTIONS,
 };
