@@ -308,11 +308,6 @@ const FALLBACK_TRENDING = [
 
 class AgentService {
   /**
-   * Researches a topic, writes a draft, critiques, then humanizes.
-   * Saves the post as DRAFT and returns it WITHOUT publishing.
-   * The user reviews/edits the content, then calls publish or schedule.
-   */
-  /**
    * Creates a DRAFT post from hand-written content (Prompt Studio) — no research,
    * no AI pipeline, no credit. Content is run through LinkedIn formatting so
    * *markers* render as Unicode bold. Topic is derived from the text if absent.
@@ -343,6 +338,11 @@ class AgentService {
     return post;
   }
 
+  /**
+   * Researches a topic, writes a draft, critiques, then humanizes.
+   * Saves the post as DRAFT and returns it WITHOUT publishing.
+   * The user reviews/edits the content, then calls publish or schedule.
+   */
   static async generateDraft(input) {
     const { linkedinUserId, mode, topic, postType, brief, generateImage = false, colorTheme = 'dark_tech', brandHandle = null, provider, source = 'manual' } = input;
     const aiProvider = resolveProvider(provider);
@@ -1025,6 +1025,7 @@ class AgentService {
       provider,
       colorTheme = 'dark_tech',
       brandHandle = null,
+      brandHandleType = 'account',
       source = 'manual',
       slideStyle = 'text',
       captionLength = 'short',
@@ -1095,6 +1096,34 @@ class AgentService {
 
     const caption = String(parsed.caption ?? '').trim() || topic;
 
+    // Hashtags — generate a tight set and append to the caption so the document
+    // post surfaces in hashtag feeds (slide content stays hashtag-free).
+    let hashtags = [];
+    try {
+      const tagResp = await llm.invoke([
+        new SystemMessage(HASHTAG_SYSTEM_PROMPT),
+        new HumanMessage(`Generate 5 LinkedIn hashtags for a carousel titled "${topic}":\n\n${caption}`),
+      ]);
+      await CreditService.recordLangChain(llm.model, tagResp);
+      const tagText = llmText(tagResp.content).trim();
+      const arrayMatch = tagText.match(/\[[\s\S]*\]/);
+      if (arrayMatch) {
+        hashtags = JSON.parse(arrayMatch[0])
+          .filter((h) => typeof h === 'string' && h.trim())
+          .map((h) => {
+            const t = h.trim().toLowerCase().replace(/\s+/g, '');
+            return t.startsWith('#') ? t : `#${t}`;
+          })
+          .slice(0, 5);
+      }
+      if (hashtags.length === 0) {
+        hashtags = (tagText.match(/#[a-zA-Z][a-zA-Z0-9]*/g) ?? []).map((t) => t.toLowerCase()).slice(0, 5);
+      }
+    } catch (e) {
+      console.warn(`[Carousel] Hashtag generation skipped: ${e.message}`);
+    }
+    const captionWithTags = hashtags.length ? `${caption}\n\n${hashtags.join(' ')}` : caption;
+
     let imgCost = 0;
     let imgIn = 0;
     let imgOut = 0;
@@ -1126,7 +1155,7 @@ class AgentService {
               bullets: Array.isArray(sp.bullets) ? sp.bullets : [],
               stat: sp.stat || null,
             },
-            { colorTheme, brandHandle, index: i, total: slides.length }
+            { colorTheme, brandHandle, brandHandleType, index: i, total: slides.length }
           );
           // Render the 1080² SVG at 2x for crisp, retina-quality slide images.
           const buffer = new Resvg(svg, { fitTo: { mode: 'width', value: 2160 } })
@@ -1155,7 +1184,8 @@ class AgentService {
       brief,
       colorTheme,
       brandHandle: brandHandle || null,
-      content: applyLinkedInFormatting(caption),
+      content: applyLinkedInFormatting(captionWithTags),
+      hashtags,
       slides,
       documentTitle: topic.slice(0, 100),
       status: 'DRAFT',
@@ -1170,18 +1200,14 @@ class AgentService {
   }
 
   /**
-   * Publishes a carousel draft: renders the slides to a PDF and posts it as a
-   * LinkedIn document. Optionally updates caption/slides first.
+   * Merges caller-edited caption/slides into a carousel post (slide images are
+   * preserved by index so editing text never drops a generated image). Mutates
+   * and returns the post; throws if it ends up with no slides.
    */
-  static async publishCarousel(postId, linkedinUserId, caption, slides) {
-    const post = await Post.findOne({ _id: postId, linkedinUserId });
-    if (!post) throw new Error('[Agent] Post not found.');
+  static applyCarouselEdits(post, caption, slides) {
     if (post.postFormat !== 'carousel') throw new Error('[Agent] Post is not a carousel.');
-
     if (typeof caption === 'string' && caption.trim()) post.content = caption;
     if (Array.isArray(slides) && slides.length > 0) {
-      // Merge edited title/body but PRESERVE each slide's generated image by index
-      // (editing text never silently drops the image).
       post.slides = slides
         .map((s, i) => ({
           title: String(s.title ?? '').trim().slice(0, 80),
@@ -1192,41 +1218,61 @@ class AgentService {
         .filter((s) => s.title || s.body || s.imageFileId);
     }
     if (!post.slides || post.slides.length === 0) {
-      throw new Error('[Agent] Carousel has no slides to publish.');
+      throw new Error('[Agent] Carousel has no slides.');
     }
+    return post;
+  }
+
+  /** Renders a carousel post's slides to a document PDF buffer (image or text). */
+  static async renderCarouselToPdf(post) {
+    if (post.slideStyle === 'image') {
+      const withImages = post.slides.filter((s) => s.imageFileId);
+      if (withImages.length === 0) {
+        throw new Error('Image carousel has no generated slide images.');
+      }
+      const buffers = [];
+      for (const s of withImages) {
+        const { buffer } = await downloadImage(s.imageFileId);
+        buffers.push(buffer);
+      }
+      return renderImageCarouselPdf(buffers);
+    }
+    return renderCarouselPdf(
+      post.slides.map((s) => ({ title: s.title, body: s.body })),
+      { colorTheme: post.colorTheme, brandHandle: post.brandHandle }
+    );
+  }
+
+  /** Renders a carousel post to PDF and publishes it as a LinkedIn document. */
+  static async publishCarouselPost(post, linkedinUserId) {
+    const pdf = await AgentService.renderCarouselToPdf(post);
+    const { linkedinPostId, documentUrn } = await LinkedInService.publishDocumentPost(
+      applyLinkedInFormatting(post.content || post.topic),
+      linkedinUserId,
+      pdf,
+      post.documentTitle || post.topic
+    );
+    post.status = 'PUBLISHED';
+    post.linkedinPostId = linkedinPostId;
+    post.linkedinDocumentUrn = documentUrn;
+    post.scheduledAt = undefined;
+    post.errorMessage = '';
+    await post.save();
+    console.log(`[Agent] Carousel ${post._id} published. LinkedIn ID: ${linkedinPostId}`);
+    return post;
+  }
+
+  /**
+   * Publishes a carousel draft: renders the slides to a PDF and posts it as a
+   * LinkedIn document. Optionally updates caption/slides first.
+   */
+  static async publishCarousel(postId, linkedinUserId, caption, slides) {
+    const post = await Post.findOne({ _id: postId, linkedinUserId });
+    if (!post) throw new Error('[Agent] Post not found.');
+    AgentService.applyCarouselEdits(post, caption, slides);
 
     try {
-      let pdf;
-      if (post.slideStyle === 'image') {
-        const withImages = post.slides.filter((s) => s.imageFileId);
-        if (withImages.length === 0) {
-          throw new Error('Image carousel has no generated slide images.');
-        }
-        const buffers = [];
-        for (const s of withImages) {
-          const { buffer } = await downloadImage(s.imageFileId);
-          buffers.push(buffer);
-        }
-        pdf = await renderImageCarouselPdf(buffers);
-      } else {
-        pdf = await renderCarouselPdf(
-          post.slides.map((s) => ({ title: s.title, body: s.body })),
-          { colorTheme: post.colorTheme, brandHandle: post.brandHandle }
-        );
-      }
-      const { linkedinPostId, documentUrn } = await LinkedInService.publishDocumentPost(
-        applyLinkedInFormatting(post.content || post.topic),
-        linkedinUserId,
-        pdf,
-        post.documentTitle || post.topic
-      );
-      post.status = 'PUBLISHED';
-      post.linkedinPostId = linkedinPostId;
-      post.linkedinDocumentUrn = documentUrn;
-      post.scheduledAt = undefined;
-      post.errorMessage = '';
-      await post.save();
-      console.log(`[Agent] Carousel ${post._id} published. LinkedIn ID: ${linkedinPostId}`);
+      return await AgentService.publishCarouselPost(post, linkedinUserId);
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Unknown publish error.';
       post.status = 'FAILED';
@@ -1235,6 +1281,19 @@ class AgentService {
       console.error(`[Agent] Carousel publish failed for ${post._id}: ${message}`);
       throw new Error(message);
     }
+  }
+
+  /** Schedules a carousel draft for future publishing. Optionally edits caption/slides first. */
+  static async scheduleCarousel(postId, linkedinUserId, scheduledAt, caption, slides) {
+    const post = await Post.findOne({ _id: postId, linkedinUserId });
+    if (!post) throw new Error('[Agent] Post not found.');
+    AgentService.applyCarouselEdits(post, caption, slides);
+
+    post.status = 'SCHEDULED';
+    post.scheduledAt = scheduledAt;
+    post.errorMessage = '';
+    await post.save();
+    console.log(`[Agent] Carousel ${post._id} scheduled for ${scheduledAt.toISOString()}`);
     return post;
   }
 

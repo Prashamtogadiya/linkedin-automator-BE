@@ -1,7 +1,7 @@
 const cron = require('node-cron');
 const { Post } = require('../models/Post');
 const { LinkedInService } = require('./linkedin.service');
-const { applyLinkedInFormatting } = require('./agent.service');
+const { applyLinkedInFormatting, AgentService } = require('./agent.service');
 const { AutopilotService } = require('./autopilot.service');
 
 function startScheduler() {
@@ -26,6 +26,12 @@ function startScheduler() {
 
       for (const post of duePosts) {
         try {
+          // Carousels publish as a rendered document PDF, not a plain text post.
+          if (post.postFormat === 'carousel') {
+            await AgentService.publishCarouselPost(post, post.linkedinUserId);
+            console.log(`[Scheduler] Published carousel ${post._id} for user ${post.linkedinUserId}.`);
+            continue;
+          }
           const imageFileId = post.includeImage && post.imageGoogleDriveId ? post.imageGoogleDriveId : null;
           const { linkedinPostId, imageUrn } = await LinkedInService.publishPost(
             applyLinkedInFormatting(post.content),

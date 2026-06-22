@@ -84,7 +84,10 @@ const carouselGenerateSchema = z.object({
   captionLength: z.enum(['short', 'detailed']).optional(),
   provider: z.enum(['claude', 'free']).optional(),
   colorTheme: z.enum(VALID_COLOR_THEMES).optional(),
-  brandHandle: z.string().max(50).optional(),
+  brandHandle: z.string().max(60).optional(),
+  // What the corner badge / last-slide cue represents: an account ("Follow @x")
+  // or the post topic (shown as a plain tag, no "Follow" verb).
+  brandHandleType: z.enum(['account', 'topic']).optional(),
 });
 
 const slideSchema = z.object({
@@ -93,6 +96,14 @@ const slideSchema = z.object({
 });
 
 const carouselPublishSchema = z.object({
+  caption: z.string().max(5000).optional(),
+  slides: z.array(slideSchema).max(10).optional(),
+});
+
+const carouselScheduleSchema = z.object({
+  scheduledAt: z
+    .string({ required_error: 'scheduledAt is required.' })
+    .datetime({ message: 'scheduledAt must be a valid ISO 8601 datetime string.' }),
   caption: z.string().max(5000).optional(),
   slides: z.array(slideSchema).max(10).optional(),
 });
@@ -132,6 +143,7 @@ module.exports = {
   autopilotSchema,
   carouselGenerateSchema,
   carouselPublishSchema,
+  carouselScheduleSchema,
   manualCreateSchema,
   TRANSFORM_ACTIONS,
 };

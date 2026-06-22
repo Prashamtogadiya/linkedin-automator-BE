@@ -3,7 +3,7 @@ const PDFDocument = require('pdfkit');
 // Slide palettes keyed by the app's colorTheme. Mirrors the cover-image themes
 // so a carousel matches the look of generated images.
 const PALETTES = {
-  dark_tech: { bg: '#0b1220', fg: '#e6edf7', accent: '#38bdf8', muted: '#6b7a90' },
+  dark_tech: { bg: '#262624', fg: '#e6edf7', accent: '#38bdf8', muted: '#8a8a86' },
   dark_gold: { bg: '#0a0a0a', fg: '#f5f5f5', accent: '#f5a623', muted: '#8a8a8a' },
   light_blue: { bg: '#f0f8ff', fg: '#0b2545', accent: '#1565c0', muted: '#5b7088' },
   pastel_purple: { bg: '#f5f0ff', fg: '#2a1b3d', accent: '#7c3aed', muted: '#7a6e90' },

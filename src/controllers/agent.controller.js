@@ -14,6 +14,7 @@ const {
   autopilotSchema,
   carouselGenerateSchema,
   carouselPublishSchema,
+  carouselScheduleSchema,
   manualCreateSchema,
 } = require('../validations/zodSchemas');
 const { ZodError } = require('zod');
@@ -366,6 +367,26 @@ const publishCarousel = async (req, res) => {
   }
 };
 
+/** POST /api/agent/:postId/schedule-carousel — schedule a carousel draft for future publishing. */
+const scheduleCarousel = async (req, res) => {
+  try {
+    const linkedinUserId = getLinkedInUserId(req);
+    const parsed = carouselScheduleSchema.parse(req.body);
+    const when = new Date(parsed.scheduledAt);
+    if (when.getTime() <= Date.now()) throw new Error('scheduledAt must be in the future.');
+    const post = await AgentService.scheduleCarousel(
+      String(req.params.postId),
+      linkedinUserId,
+      when,
+      parsed.caption,
+      parsed.slides
+    );
+    res.status(200).json({ success: true, message: 'Carousel scheduled.', data: post.toObject() });
+  } catch (error) {
+    handleError(res, error, 'scheduleCarousel');
+  }
+};
+
 /** GET /api/agent/autopilot — current user's autopilot config. */
 const getAutopilot = async (req, res) => {
   try {
@@ -441,4 +462,5 @@ module.exports = {
   getAutopilotPending,
   generateCarousel,
   publishCarousel,
+  scheduleCarousel,
 };

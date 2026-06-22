@@ -34,7 +34,7 @@ const FONT = 'Arial, Helvetica, sans-serif';
 // Square-slide palettes — mirror the on-screen CarouselPreview + text-PDF
 // palettes so the image deck matches the app's look across all themes.
 const PALETTES = {
-  dark_tech:     { bg: '#0b1220', bg2: '#111a2e', fg: '#e6edf7', accent: '#38bdf8', accent2: '#818cf8', muted: '#6b7a90', dark: true },
+  dark_tech:     { bg: '#262624', bg2: '#30302e', fg: '#e6edf7', accent: '#38bdf8', accent2: '#818cf8', muted: '#8a8a86', dark: true },
   dark_gold:     { bg: '#0a0a0a', bg2: '#1a1100', fg: '#f5f5f5', accent: '#f5a623', accent2: '#ffd700', muted: '#8a8a8a', dark: true },
   light_blue:    { bg: '#f0f8ff', bg2: '#ddeeff', fg: '#0b2545', accent: '#1565c0', accent2: '#0288d1', muted: '#5b7088', dark: false },
   pastel_purple: { bg: '#f5f0ff', bg2: '#ebe0f5', fg: '#2a1b3d', accent: '#7c3aed', accent2: '#c026d3', muted: '#7a6e90', dark: false },
@@ -181,7 +181,7 @@ function chrome(p, sketch, index, total, brandHandle) {
 
   if (brandHandle) {
     out.push(
-      `<text x="${PAD}" y="${SIZE - 30}" font-family="${FONT}" font-size="24" font-weight="700" fill="${p.muted}">${esc(String(brandHandle).slice(0, 32))}</text>`
+      `<text x="${PAD}" y="${SIZE - 30}" font-family="${FONT}" font-size="24" font-weight="700" fill="${p.muted}">${esc(String(brandHandle).slice(0, 60))}</text>`
     );
   }
   const isLast = index === total - 1;
@@ -335,7 +335,7 @@ function renderContent(p, st, sketch, index, { title, body, icon, bullets, stat 
 }
 
 // ── CTA (last slide): takeaway + question + handle + follow cue. ─────────────
-function renderCta(p, st, sketch, { title, body, icon, brandHandle }) {
+function renderCta(p, st, sketch, { title, body, icon, brandHandle, brandHandleType }) {
   const out = [];
   const tileY = 250;
   out.push(iconTile(p, st, sketch, icon || 'rocket', PAD, tileY, 96));
@@ -353,19 +353,26 @@ function renderCta(p, st, sketch, { title, body, icon, brandHandle }) {
   }
 
   if (brandHandle && y < CONTENT_BOTTOM - 60) {
-    const t = String(brandHandle).slice(0, 28);
-    const label = 'Follow ' + t;
-    const w = textW(label, 28) + 56;
+    const t = String(brandHandle).slice(0, 60);
+    // Account → "Follow @x" CTA. Topic → plain topic tag (can't "follow" a topic).
+    const label = brandHandleType === 'topic' ? t : 'Follow ' + t;
+    // Shrink the font (28→18) so a long handle/topic fits the content width
+    // instead of overflowing the slide — pill never exceeds the text column.
+    const maxW = SIZE - PAD * 2;
+    let fs = 28;
+    while (fs > 18 && textW(label, fs) + 56 > maxW) fs -= 1;
+    const w = Math.min(textW(label, fs) + 56, maxW);
+    const ty = y + 30 + fs * 0.34; // vertical-center the baseline in the 60px pill
     if (sketch) {
       out.push(
         `<rect x="${PAD}" y="${y}" width="${w}" height="60" rx="30" fill="${p.accent}" opacity="0.14" filter="url(#rough)"/>` +
         `<rect x="${PAD}" y="${y}" width="${w}" height="60" rx="30" fill="none" stroke="${p.accent}" stroke-width="2.6" filter="url(#rough)"/>` +
-        `<text x="${PAD + w / 2}" y="${y + 39}" text-anchor="middle" font-family="${FONT}" font-size="28" font-weight="700" fill="${p.accent}">${esc(label)}</text>`
+        `<text x="${PAD + w / 2}" y="${ty}" text-anchor="middle" font-family="${FONT}" font-size="${fs}" font-weight="700" fill="${p.accent}">${esc(label)}</text>`
       );
     } else {
       out.push(
         `<rect x="${PAD}" y="${y}" width="${w}" height="60" rx="30" fill="${p.accent}"/>` +
-        `<text x="${PAD + w / 2}" y="${y + 39}" text-anchor="middle" font-family="${FONT}" font-size="28" font-weight="700" fill="${p.dark ? p.bg : '#ffffff'}">${esc(label)}</text>`
+        `<text x="${PAD + w / 2}" y="${ty}" text-anchor="middle" font-family="${FONT}" font-size="${fs}" font-weight="700" fill="${p.dark ? p.bg : '#ffffff'}">${esc(label)}</text>`
       );
     }
   }
@@ -381,7 +388,7 @@ function renderCta(p, st, sketch, { title, body, icon, brandHandle }) {
  * @param {{colorTheme?:string, brandHandle?:string|null, index:number, total:number}} opts
  * @returns {string} raw SVG
  */
-function buildCarouselSlideSvg(slide, { colorTheme = 'dark_tech', brandHandle = null, index = 0, total = 1 } = {}) {
+function buildCarouselSlideSvg(slide, { colorTheme = 'dark_tech', brandHandle = null, brandHandleType = 'account', index = 0, total = 1 } = {}) {
   const p = PALETTES[colorTheme] || PALETTES.dark_tech;
   const st = STYLE[colorTheme] || STYLE.dark_tech;
   const sketch = colorTheme === 'sketch_notes';
@@ -390,7 +397,7 @@ function buildCarouselSlideSvg(slide, { colorTheme = 'dark_tech', brandHandle = 
 
   let body;
   if (kind === 'cover') body = renderCover(p, st, sketch, s);
-  else if (kind === 'cta') body = renderCta(p, st, sketch, { ...s, brandHandle });
+  else if (kind === 'cta') body = renderCta(p, st, sketch, { ...s, brandHandle, brandHandleType });
   else body = renderContent(p, st, sketch, index, s);
 
   // Editorial: thin ruled bands top + bottom for a newspaper feel.

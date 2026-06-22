@@ -22,6 +22,7 @@ const {
   getAutopilotPending,
   generateCarousel,
   publishCarousel,
+  scheduleCarousel,
 } = require('../controllers/agent.controller');
 const { requireAuth, requireLinkedIn } = require('../middleware/auth');
 const { uploadSingleImage } = require('../middleware/upload');
@@ -51,6 +52,7 @@ router.get('/autopilot/pending', requireAuth, requireLinkedIn, getAutopilotPendi
 
 router.post('/:postId/publish', requireAuth, requireLinkedIn, publish);
 router.post('/:postId/publish-carousel', requireAuth, requireLinkedIn, publishCarousel);
+router.post('/:postId/schedule-carousel', requireAuth, requireLinkedIn, scheduleCarousel);
 router.post('/:postId/regenerate-image', requireAuth, requireLinkedIn, regenerateImage);
 router.post('/:postId/upload-image', requireAuth, requireLinkedIn, uploadSingleImage, uploadPostImage);
 router.post('/:postId/schedule', requireAuth, requireLinkedIn, schedule);
