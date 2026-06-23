@@ -1,3 +1,5 @@
+const { resolveGradient } = require('./gradients');
+
 // ─────────────────────────────────────────────────────────────────────────────
 // FREE-MODEL DISCIPLINE — appended to writer/critic system prompts ONLY when the
 // request runs on a free (non-Claude) model. Open models drift in predictable
@@ -458,6 +460,88 @@ const COLOR_THEMES = {
 - Look: warm event-poster / creative community style. Energetic amber+black on cream. Modern event flyer — bold, friendly, well-structured.`,
   },
 
+  neon_aurora: {
+    key: 'neon_aurora',
+    name: 'Neon Aurora',
+    resvgBackground: '#ffffff',
+    styleInstructions: `\
+- Background: clean white gradient (#ffffff -> #faf5ff -> #ffffff) spanning the full canvas. Add 2-3 large soft blurred blobs in light pink/violet/cyan (fill-opacity 0.06-0.10) for a subtle aurora tint. Keep it bright and airy.
+- Card fills: #ffffff with 1px rgba(192,38,211,0.18) stroke, rx=22. Light shadow via feDropShadow (dy=5, stdDeviation=12, flood-opacity=0.10). NO dark glows.
+- Accent palette (use 3-4 together): #c026d3 (fuchsia), #7c3aed (violet), #0891b2 (cyan), #db2777 (pink). Use a different vivid accent per card/section for an energetic multi-color feel.
+- Text: #1a0b2e headings (font-weight 800), #4a3a5e body, #8b7a9e muted.
+- Look: vibrant neon-on-white — bright, modern, high-energy SaaS infographic. Colorful accents on a clean white canvas, lots of white space.`,
+  },
+
+  emerald_lux: {
+    key: 'emerald_lux',
+    name: 'Emerald Lux',
+    resvgBackground: '#ffffff',
+    styleInstructions: `\
+- Background: clean white gradient (#ffffff -> #ecfdf5 -> #ffffff) spanning the full canvas. Add 2-3 faint mint/gold blurred circles (fill-opacity 0.05-0.08). Bright and premium.
+- Card fills: #ffffff with 1px rgba(5,150,105,0.20) stroke, rx=18. Light shadow via feDropShadow (dy=5, stdDeviation=12, flood-opacity=0.10). NO dark glows.
+- Accent palette: #059669 (emerald), #d97706 (gold), #0d9488 (teal), #15803d (deep green). Emerald is primary; reserve gold for a single most-important highlight.
+- Text: #052e1a headings (font-weight 800), #2f5d4a body, #5f7d70 muted.
+- Look: premium emerald + gold on white — calm, expensive, editorial-tech. Crisp green accents, generous white space, high-end.`,
+  },
+
+  sunset_coral: {
+    key: 'sunset_coral',
+    name: 'Sunset Coral',
+    resvgBackground: '#fff5f0',
+    styleInstructions: `\
+- Background: warm sunset gradient (#fff5f0 -> #ffe3d3 -> #fff0f5) spanning the full canvas. Add 2-3 soft coral/pink decorative blurred circles (fill-opacity 0.06-0.10) for a warm glow.
+- Card fills: rgba(249,115,22,0.06) with 1px rgba(249,115,22,0.18) stroke, rx=20. Soft warm shadow via feDropShadow (dy=4, stdDeviation=10, flood-opacity 0.12). NO dark glows — keep it light and airy.
+- Accent palette: #f97316 (orange), #ec4899 (pink), #f59e0b (amber), #fb7185 (coral). Use a different warm accent per section for an energetic gradient feel.
+- Text: #4a1f12 headings (font-weight 800), #7a4030 body, #9e7a6a muted.
+- Look: vibrant sunset / creator-energy — coral-orange-pink warmth on a light canvas. Friendly, bold, modern. Each section gets its own warm accent.`,
+  },
+
+  mono_slate: {
+    key: 'mono_slate',
+    name: 'Mono Slate',
+    resvgBackground: '#fafafa',
+    styleInstructions: `\
+- Background: near-white gradient (#fafafa -> #f4f4f5 -> #fafafa) spanning the full canvas. Keep it clean and almost flat — at most one very faint light-gray circle (fill-opacity 0.04). Maximum whitespace.
+- Card fills: #ffffff with a 1px hairline #e4e4e7 border, rx=10 (sharp, minimal). Very light shadow via feDropShadow (dy=2, stdDeviation=6, flood-opacity 0.06). NO glows.
+- Accent palette: #6366f1 (electric indigo) used SPARINGLY on one key element per zone, plus #18181b (near-black) and grayscale (#71717a, #a1a1aa). Everything else is monochrome.
+- Text: #18181b headings (font-weight 800, large, typographic), #3f3f46 body, #71717a muted.
+- Look: Swiss minimal / typography-led — grayscale with a single electric-indigo accent. Lots of whitespace, hairline rules, sharp clean structure. Editorial restraint.`,
+  },
+
+  grid_light: {
+    key: 'grid_light',
+    name: 'Faded Grid',
+    resvgBackground: '#ffffff',
+    styleInstructions: `\
+- Background: clean white (#ffffff), STRICTLY BLACK-AND-WHITE — no colored accents anywhere. FIRST paint a full-canvas white rect, THEN draw a faint technical GRID using a pattern: <pattern id="grid" width="48" height="48" patternUnits="userSpaceOnUse"><path d="M48 0H0V48" fill="none" stroke="#dadde3" stroke-width="1.2"/></pattern>. ALSO add "+" tick marks at major intersections: <pattern id="plus" width="96" height="96" patternUnits="userSpaceOnUse"><path d="M48 41V55M41 48H55" fill="none" stroke="#b7bcc6" stroke-width="1.8" stroke-linecap="round"/></pattern>. Overlay BOTH with a radial luminance MASK so they are crisp in the CENTER and fade smoothly to nothing toward the borders: <radialGradient id="gfade" cx="50%" cy="40%" r="62%"><stop offset="0" stop-color="#ffffff" stop-opacity="1"/><stop offset="0.6" stop-color="#ffffff" stop-opacity="0.5"/><stop offset="1" stop-color="#ffffff" stop-opacity="0"/></radialGradient> via <mask id="gmask"><rect width="1200" height="1500" fill="url(#gfade)"/></mask>. Paint <rect width="1200" height="1500" fill="url(#grid)" mask="url(#gmask)"/> then <rect width="1200" height="1500" fill="url(#plus)" mask="url(#gmask)"/>. Add a soft DARK CENTER vignette: a full-canvas radial gradient from #1a1a1a at 0.05 opacity (center) to transparent (edges) for depth.
+- Card fills: #ffffff with 1px #e2e8f0 border, rx=14. Light shadow via feDropShadow (dy=4, stdDeviation=12, flood-opacity 0.08). NO glows.
+- Accent palette: BLACK AND GRAYS ONLY — #1a1a1a (near-black, the single key accent), #404040 and #525252 (grays). Absolutely no blue/indigo/color.
+- Text: #111827 headings (font-weight 800), #374151 body, #6b7280 muted.
+- Look: monochrome developer / blueprint aesthetic — a black-on-white technical grid with "+" tick marks, sharp in the center and fading at the edges, crisp white space, a single black accent. Precise, premium, strictly black-and-white.`,
+  },
+
+  gradient_mesh: {
+    key: 'gradient_mesh',
+    name: 'Mesh Gradient',
+    resvgBackground: '#0b0b14',
+    styleInstructions: `\
+- Background: a DARK canvas (#0b0b14). Paint 4-5 LARGE soft-blurred circles ("gradient blobs") in the three GRADIENT COLORS listed below, each with a heavy feGaussianBlur (stdDeviation ~80-100) so they read as soft glows, positioned around the TOP, BOTTOM and CORNERS so the center stays readable. Then lay a subtle dark overlay (#0b0b14 at ~0.28 opacity) over everything to keep the middle legible. The result is a vivid glowing mesh-gradient backdrop.
+- Card fills: frosted dark glass — rgba(255,255,255,0.05) with 1px rgba(255,255,255,0.12) stroke, rx=22. Drop shadow via feDropShadow (dy=6, stdDeviation=14, flood-opacity 0.50).
+- Accent: use the ACCENT color below (a light tint of the gradient) for hero numbers, key icons and the footer bar. Text: #f5f3ff headings, #d8d2e8 body, #9a92b5 muted.
+- Look: vivid glassmorphic mesh-gradient on dark — glowing color blobs, frosted cards, premium and modern.`,
+  },
+
+  gradient_geo: {
+    key: 'gradient_geo',
+    name: 'Geo Shapes',
+    resvgBackground: '#ffffff',
+    styleInstructions: `\
+- Background: a WHITE canvas (#ffffff). Add a SOFT gradient wash in the GRADIENT COLORS below in the TOP-RIGHT corner (a large radial gradient at ~0.16 opacity fading to transparent). Scatter a few sharp GEOMETRIC SHAPES — thin outline rings (stroke only, no fill), one filled triangle, and small dots — in the gradient colors at low opacity (0.12-0.16), kept to the EDGES/CORNERS, NEVER over text. Clean and airy.
+- Card fills: #ffffff with 1px #ece8f5 border, rx=16. Light shadow via feDropShadow (dy=4, stdDeviation=12, flood-opacity 0.08). NO glows.
+- Accent: use the ACCENT color below (a darker shade of the gradient) for the hero number, icons and footer. Text: #1a1330 headings, #463a5e body, #7c7391 muted.
+- Look: light, airy gradient + geometric shapes — soft pastel corner wash, crisp white cards, sharp accent shapes at the edges.`,
+  },
+
   sketch_notes: {
     key: 'sketch_notes',
     name: 'Sketch Notes',
@@ -487,8 +571,17 @@ const COLOR_THEMES = {
 // ─────────────────────────────────────────────────────────────────────────────
 // SVG INFOGRAPHIC — Generate a magazine-quality, topic-accurate infographic as SVG
 // ─────────────────────────────────────────────────────────────────────────────
-function getSvgInfographicPrompt(themeKey = 'dark_tech') {
+function getSvgInfographicPrompt(themeKey = 'dark_tech', gradientPreset = 'indigo') {
   const theme = COLOR_THEMES[themeKey] || COLOR_THEMES.dark_tech;
+  // Gradient themes describe their look generically; inject the user's chosen
+  // preset colors so the model draws the exact gradient requested.
+  const gradientNote =
+    themeKey === 'gradient_mesh' || themeKey === 'gradient_geo'
+      ? (() => {
+          const G = resolveGradient(gradientPreset);
+          return `\n- GRADIENT COLORS for THIS render (use EXACTLY these three for the gradient/shapes): ${G.stops[0]}, ${G.stops[1]}, ${G.stops[2]}. ACCENT color (for the hero number, icons and footer): ${themeKey === 'gradient_mesh' ? G.onDark : G.onLight}.`
+      })()
+      : '';
 
   return `You are a world-class infographic designer. You output a SINGLE polished LinkedIn cover infographic as raw SVG that EXPLAINS a software-engineering concept with the visual richness of a premium SaaS marketing graphic.
 
@@ -551,7 +644,7 @@ Simple flat icons from SVG primitives (include at least 5 distinct icons):
 - Represent a branded tech (Redis, Postgres, Kafka, etc.) as an icon shape + its NAME as text. Never fake a real logo.
 
 VISUAL STYLE — ${theme.name} theme:
-${theme.styleInstructions}
+${theme.styleInstructions}${gradientNote}
 
 TEXT — no overlap, no overflow:
 - SVG does NOT auto-wrap text. Split any text block that may exceed container width into multiple <tspan> elements, each with the same x as the parent <text> and dy="1.35em" for 2nd+ lines.

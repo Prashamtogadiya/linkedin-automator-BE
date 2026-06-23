@@ -4,7 +4,6 @@ const { SystemMessage, HumanMessage } = require('@langchain/core/messages');
 const { Post } = require('../models/Post');
 const { TrendingCache } = require('../models/TrendingCache');
 const { getLLM, llmDirect, resolveProvider, modelFor } = require('../config/llm');
-const { Resvg } = require('@resvg/resvg-js');
 const {
   FREE_MODEL_DISCIPLINE,
   COMBINED_WRITER_SYSTEM_PROMPT,
@@ -22,7 +21,7 @@ const {
   getSvgInfographicPrompt,
 } = require('../constants/systemPrompts');
 const { LinkedInService } = require('./linkedin.service');
-const { renderCarouselPdf, renderImageCarouselPdf } = require('./carousel.service');
+const renderPool = require('./renderPool.service');
 const { buildCarouselSlideSvg } = require('./carouselSlide.service');
 const { generateImage } = require('./huggingface.service');
 const { buildInfographicSvg } = require('./infographic.service');
@@ -113,8 +112,16 @@ async function normalizeImageForLinkedIn(inputBuffer) {
  */
 function safeJsonParse(text) {
   if (!text) return null;
-  const match = text.match(/\{[\s\S]*\}|\[[\s\S]*\]/);
-  const blob = match ? match[0] : text;
+  let s = String(text);
+  // Open models (gpt-oss) often emit a <think>…</think> reasoning block — which
+  // can itself contain braces — before the real JSON. Strip it so the outermost
+  // {…} match below grabs the actual object, not the reasoning.
+  s = s.replace(/<think>[\s\S]*?<\/think>/gi, '');
+  // Unwrap a ```json … ``` fence if the model added one despite instructions.
+  const fenced = s.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  if (fenced) s = fenced[1];
+  const match = s.match(/\{[\s\S]*\}|\[[\s\S]*\]/);
+  const blob = match ? match[0] : s;
   try {
     return JSON.parse(blob);
   } catch {
@@ -312,7 +319,7 @@ class AgentService {
    * no AI pipeline, no credit. Content is run through LinkedIn formatting so
    * *markers* render as Unicode bold. Topic is derived from the text if absent.
    */
-  static async createManualPost({ linkedinUserId, content, topic, hashtags = [], colorTheme = 'dark_tech', brandHandle = null }) {
+  static async createManualPost({ linkedinUserId, content, topic, hashtags = [], colorTheme = 'dark_tech', gradientPreset = 'indigo', brandHandle = null }) {
     const formatted = applyLinkedInFormatting(String(content).trim());
     const derivedTopic = (topic && topic.trim())
       || formatted.replace(/\s+/g, ' ').trim().slice(0, 80)
@@ -330,6 +337,7 @@ class AgentService {
       content: formatted,
       hashtags: cleanTags,
       colorTheme,
+      gradientPreset,
       brandHandle: brandHandle || null,
       status: 'DRAFT',
     });
@@ -344,7 +352,7 @@ class AgentService {
    * The user reviews/edits the content, then calls publish or schedule.
    */
   static async generateDraft(input) {
-    const { linkedinUserId, mode, topic, postType, brief, generateImage = false, colorTheme = 'dark_tech', brandHandle = null, provider, source = 'manual' } = input;
+    const { linkedinUserId, mode, topic, postType, brief, generateImage = false, colorTheme = 'dark_tech', gradientPreset = 'indigo', brandHandle = null, provider, source = 'manual' } = input;
     const aiProvider = resolveProvider(provider);
 
     const post = new Post({
@@ -355,6 +363,7 @@ class AgentService {
       postType,
       brief,
       colorTheme,
+      gradientPreset,
       brandHandle: brandHandle || null,
       status: 'DRAFT',
     });
@@ -487,7 +496,7 @@ class AgentService {
         // Pass the whole post (capped) so the infographic content is specific.
         const postExcerpt = finalContent.slice(0, 1400);
         const { imagePrompt, buffer, ext, mimeType, costUsd = 0, inputTokens = 0, outputTokens = 0 } =
-          await AgentService.generatePostImage(topic, postExcerpt, colorTheme, brandHandle, aiProvider);
+          await AgentService.generatePostImage(topic, postExcerpt, colorTheme, brandHandle, aiProvider, gradientPreset);
         postCostUsd += costUsd;
         postInputTokens += inputTokens;
         postOutputTokens += outputTokens;
@@ -627,7 +636,7 @@ class AgentService {
    * Fallback: diffusion model (FLUX/Pollinations) abstract art if SVG fails.
    * Returns { imagePrompt, buffer, ext, mimeType }.
    */
-  static async generatePostImage(topic, firstParagraph, colorTheme = 'dark_tech', brandHandle = null, provider) {
+  static async generatePostImage(topic, firstParagraph, colorTheme = 'dark_tech', brandHandle = null, provider, gradientPreset = 'indigo') {
     const theme = COLOR_THEMES[colorTheme] || COLOR_THEMES.dark_tech;
     const aiProvider = resolveProvider(provider);
 
@@ -658,7 +667,7 @@ class AgentService {
         const svgResult = await llmDirect({
           provider: aiProvider,
           model: modelFor(aiProvider, 'svg'),
-          system: getSvgInfographicPrompt(colorTheme),
+          system: getSvgInfographicPrompt(colorTheme, gradientPreset),
           user: `Topic: ${topic}\n\nFirst paragraph: ${firstParagraph}\n\n${cornerHandleLine}`,
           maxTokens: 8192,
         });
@@ -672,34 +681,51 @@ class AgentService {
         svg = match[0];
       } else {
         // Free path: model writes structured JSON content (on the strong write
-        // model for depth), code renders the layout. Feed it the full post so the
-        // cards/flow are specific, not generic.
-        const jsonResult = await llmDirect({
-          provider: aiProvider,
-          model: modelFor(aiProvider, 'write'),
-          system: INFOGRAPHIC_CONTENT_SYSTEM_PROMPT,
-          user: `Topic: ${topic}\n\nPost:\n${firstParagraph}`,
-          maxTokens: 1200,
-        });
-        const jc = await CreditService.recordUsage(jsonResult.model, jsonResult.usage);
-        imgCostUsd += jc.cost;
-        imgInputTokens += jc.input;
-        imgOutputTokens += jc.output;
+        // model for depth), code renders the layout. Open models (gpt-oss) drift
+        // into <think> reasoning / prose and sometimes truncate, so we: hard-pin
+        // JSON-only output, give a generous token budget (hidden reasoning eats
+        // some), and retry once with a stricter re-ask before giving up to the
+        // diffusion fallback. Feed the full post so the cards/flow stay specific.
+        const jsonSystem =
+          INFOGRAPHIC_CONTENT_SYSTEM_PROMPT +
+          '\n\nYou are running on an open model: output ONLY the JSON object — the FIRST character must be "{" and the LAST character must be "}". No <think>, no reasoning, no preamble, no explanation, no markdown code fences.';
+        const jsonUser = `Topic: ${topic}\n\nPost:\n${firstParagraph}`;
 
-        const content = safeJsonParse(jsonResult.text);
-        if (!content || typeof content !== 'object') {
+        let content = null;
+        let lastText = '';
+        for (let attempt = 0; attempt < 2 && !content; attempt++) {
+          const jsonResult = await llmDirect({
+            provider: aiProvider,
+            model: modelFor(aiProvider, 'write'),
+            system: jsonSystem,
+            user:
+              attempt === 0
+                ? jsonUser
+                : `${jsonUser}\n\nYour previous reply was not valid JSON. Return ONLY the JSON object described above — start with "{" and end with "}", nothing else.`,
+            maxTokens: 2600,
+          });
+          const jc = await CreditService.recordUsage(jsonResult.model, jsonResult.usage);
+          imgCostUsd += jc.cost;
+          imgInputTokens += jc.input;
+          imgOutputTokens += jc.output;
+
+          lastText = jsonResult.text || '';
+          const parsed = safeJsonParse(lastText);
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) content = parsed;
+          else console.warn(`[Agent] Infographic JSON parse failed (attempt ${attempt + 1}/2).`);
+        }
+
+        if (!content) {
+          console.warn(`[Agent] Infographic JSON unparseable. Raw: ${lastText ? lastText.slice(0, 300) : '(empty)'}`);
           throw new Error('Model did not return parseable infographic JSON.');
         }
         if (brandHandle) content.brandHandle = brandHandle;
-        svg = buildInfographicSvg(content, colorTheme);
+        svg = buildInfographicSvg(content, colorTheme, gradientPreset);
       }
 
-      // Render at 2x the 1200-wide canvas for crisp, retina-quality text.
-      const resvg = new Resvg(svg, {
-        fitTo: { mode: 'width', value: 2400 },
-        background: theme.resvgBackground,
-      });
-      const buffer = resvg.render().asPng();
+      // Render at 2x the 1200-wide canvas for crisp, retina-quality text. Runs on
+      // a worker thread so the heavy resvg rasterization never blocks the loop.
+      const buffer = await renderPool.rasterize(svg, 2400, theme.resvgBackground);
 
       console.log(`[Agent] SVG infographic rendered (theme: ${theme.name}, provider: ${aiProvider}).`);
       return {
@@ -1024,6 +1050,7 @@ class AgentService {
       slideCount = 6,
       provider,
       colorTheme = 'dark_tech',
+      gradientPreset = 'indigo',
       brandHandle = null,
       brandHandleType = 'account',
       source = 'manual',
@@ -1157,12 +1184,11 @@ class AgentService {
               bullets: Array.isArray(sp.bullets) ? sp.bullets : [],
               stat: sp.stat || null,
             },
-            { colorTheme, brandHandle, brandHandleType, index: i, total: slides.length }
+            { colorTheme, gradientPreset, brandHandle, brandHandleType, index: i, total: slides.length }
           );
-          // Render the 1080² SVG at 2x for crisp, retina-quality slide images.
-          const buffer = new Resvg(svg, { fitTo: { mode: 'width', value: 2160 } })
-            .render()
-            .asPng();
+          // Render the 1080² SVG at 2x for crisp, retina-quality slide images
+          // (on a worker thread so it doesn't block the event loop).
+          const buffer = await renderPool.rasterize(svg, 2160);
           const { fileId, viewUrl } = await uploadImage(
             buffer,
             `carousel-slide-${i + 1}-${Date.now()}.png`,
@@ -1185,6 +1211,7 @@ class AgentService {
       slideStyle,
       brief,
       colorTheme,
+      gradientPreset,
       brandHandle: brandHandle || null,
       content: applyLinkedInFormatting(captionWithTags),
       hashtags,
@@ -1237,12 +1264,50 @@ class AgentService {
         const { buffer } = await downloadImage(s.imageFileId);
         buffers.push(buffer);
       }
-      return renderImageCarouselPdf(buffers);
+      return renderPool.imageCarouselPdf(buffers);
     }
-    return renderCarouselPdf(
-      post.slides.map((s) => ({ title: s.title, body: s.body })),
-      { colorTheme: post.colorTheme, brandHandle: post.brandHandle }
-    );
+
+    // Text slides: render each through the SAME designed slide system as image
+    // slides (cover → content → cta flow, left accent bar, slide counter,
+    // progress segments, big watermark number, per-theme styling) and rasterize
+    // to PNG pages. So a "text" carousel looks fully designed — not a plain block
+    // of text — with NO extra LLM plan and NO Drive upload (cheap, local render).
+    // Falls back to the simple pdfkit layout only if SVG rasterization fails.
+    try {
+      const total = post.slides.length;
+      // Rotate icons so consecutive content slides don't all share one glyph.
+      const ICON_POOL = ['bolt', 'layers', 'gear', 'graph', 'network', 'filter', 'check', 'rocket'];
+      const svgs = post.slides.map((s, i) => {
+        const kind = i === 0 ? 'cover' : i === total - 1 ? 'cta' : 'content';
+        return buildCarouselSlideSvg(
+          {
+            title: s.title,
+            body: s.body,
+            kind,
+            eyebrow: post.documentTitle || post.topic,
+            icon: ICON_POOL[i % ICON_POOL.length],
+          },
+          {
+            colorTheme: post.colorTheme,
+            gradientPreset: post.gradientPreset,
+            brandHandle: post.brandHandle,
+            brandHandleType: post.brandHandleType,
+            index: i,
+            total,
+          }
+        );
+      });
+      // Rasterize all slides in PARALLEL across the worker pool (off the main
+      // thread), then build the document PDF on a worker too.
+      const buffers = await Promise.all(svgs.map((svg) => renderPool.rasterize(svg, 2160)));
+      return renderPool.imageCarouselPdf(buffers);
+    } catch (err) {
+      console.warn(`[Agent] Designed text-slide render failed (${err.message}); using simple layout.`);
+      return renderPool.textCarouselPdf(
+        post.slides.map((s) => ({ title: s.title, body: s.body })),
+        { colorTheme: post.colorTheme, brandHandle: post.brandHandle }
+      );
+    }
   }
 
   /** Renders a carousel post to PDF and publishes it as a LinkedIn document. */

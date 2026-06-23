@@ -90,6 +90,8 @@ const PostSchema = new Schema(
     imagePrompt: { type: String, default: null },
     includeImage: { type: Boolean, default: false },
     colorTheme: { type: String, default: 'dark_tech' },
+    // Chosen gradient preset (only meaningful for the gradient_mesh/gradient_geo themes).
+    gradientPreset: { type: String, default: 'indigo' },
     brandHandle: { type: String, default: null },
     linkedinImageUrn: { type: String, default: null },
 

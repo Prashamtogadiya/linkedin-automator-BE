@@ -27,7 +27,16 @@ const AutopilotSchema = new Schema(
     postType: { type: String, default: 'Insight' },
     generateImage: { type: Boolean, default: false },
     colorTheme: { type: String, default: 'dark_tech' },
+    gradientPreset: { type: String, default: 'indigo' },
     brandHandle: { type: String, default: null },
+
+    // Output format. 'text' → a normal text post (optionally with a cover image).
+    // 'carousel' → a multi-slide LinkedIn document; the fields below shape it.
+    postFormat: { type: String, enum: ['text', 'carousel'], default: 'text' },
+    slideStyle: { type: String, enum: ['text', 'image'], default: 'text' },
+    slideCount: { type: Number, default: 6, min: 3, max: 10 },
+    captionLength: { type: String, enum: ['short', 'standard', 'detailed'], default: 'short' },
+    brandHandleType: { type: String, enum: ['account', 'topic'], default: 'account' },
 
     // Guards against double-firing within the same local day. Format: "YYYY-M-D".
     lastRunKey: { type: String, default: null },

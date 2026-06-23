@@ -25,6 +25,7 @@
 // ---------------------------------------------------------------------------
 
 const { iconSvg, esc, wrap, tspans } = require('./infographic.service');
+const { resolveGradient } = require('../constants/gradients');
 
 const SIZE = 1080;
 const PAD = 84;
@@ -40,6 +41,14 @@ const PALETTES = {
   pastel_purple: { bg: '#f5f0ff', bg2: '#ebe0f5', fg: '#2a1b3d', accent: '#7c3aed', accent2: '#c026d3', muted: '#7a6e90', dark: false },
   editorial:     { bg: '#fafaf5', bg2: '#f0ede6', fg: '#1a1a1a', accent: '#dc2626', accent2: '#1c1c1c', muted: '#6b6b66', dark: false },
   warm_cream:    { bg: '#fef9e7', bg2: '#fef0c3', fg: '#3a2e10', accent: '#d97706', accent2: '#b45309', muted: '#8a7a4a', dark: false },
+  neon_aurora:   { bg: '#ffffff', bg2: '#faf5ff', fg: '#1a0b2e', accent: '#c026d3', accent2: '#0891b2', muted: '#8b7a9e', dark: false },
+  emerald_lux:   { bg: '#ffffff', bg2: '#ecfdf5', fg: '#052e1a', accent: '#059669', accent2: '#d97706', muted: '#5f7d70', dark: false },
+  sunset_coral:  { bg: '#fff5f0', bg2: '#ffe3d3', fg: '#4a1f12', accent: '#f97316', accent2: '#ec4899', muted: '#9e7a6a', dark: false },
+  mono_slate:    { bg: '#fafafa', bg2: '#f4f4f5', fg: '#18181b', accent: '#6366f1', accent2: '#18181b', muted: '#71717a', dark: false },
+  grid_light:    { bg: '#ffffff', bg2: '#fafafa', fg: '#111827', accent: '#1a1a1a', accent2: '#525252', muted: '#6b7280', dark: false },
+  // Gradient themes — accent/accent2 overridden per chosen preset at render.
+  gradient_mesh: { bg: '#0b0b14', bg2: '#12101e', fg: '#f5f3ff', accent: '#c4b5fd', accent2: '#ec4899', muted: '#9a92b5', dark: true },
+  gradient_geo:  { bg: '#ffffff', bg2: '#faf8ff', fg: '#1a1330', accent: '#6d28d9', accent2: '#ec4899', muted: '#7c7391', dark: false },
   sketch_notes:  { bg: '#fdfcf7', bg2: '#f7f4ea', fg: '#1f2937', accent: '#2563eb', accent2: '#16a34a', muted: '#6b7280', dark: false },
   cartoon_doodle:{ bg: '#ffffff', bg2: '#f3f4f6', fg: '#111827', accent: '#16a34a', accent2: '#2563eb', muted: '#6b7280', dark: false },
 };
@@ -56,6 +65,13 @@ const STYLE = {
   pastel_purple: { rx: 22, sq: false, multi: true, rule: false, palette: ['#7c3aed', '#2563eb', '#16a34a', '#db2777'] },
   editorial:     { rx: 6, sq: true, multi: false, rule: true },
   warm_cream:    { rx: 18, sq: false, multi: false, rule: false },
+  neon_aurora:   { rx: 22, sq: false, multi: true,  rule: false, palette: ['#c026d3', '#7c3aed', '#0891b2', '#db2777'] },
+  emerald_lux:   { rx: 18, sq: false, multi: false, rule: false },
+  sunset_coral:  { rx: 20, sq: false, multi: true,  rule: false, palette: ['#f97316', '#ec4899', '#f59e0b', '#fb7185'] },
+  mono_slate:    { rx: 8,  sq: true,  multi: false, rule: true },
+  grid_light:    { rx: 14, sq: false, multi: false, rule: false },
+  gradient_mesh: { rx: 22, sq: false, multi: false, rule: false },
+  gradient_geo:  { rx: 18, sq: false, multi: false, rule: false },
   sketch_notes:  { rx: 16, sq: false, multi: false, rule: false },
   cartoon_doodle:{ rx: 22, sq: false, multi: false, rule: false },
 };
@@ -96,7 +112,80 @@ function doodleSquiggle(x, y, w, color) {
   return `<path d="M${x} ${y}q${q} -7 ${q * 2} 0t${q * 2} 0" fill="none" stroke="${color}" stroke-width="2.4" stroke-linecap="round" opacity="0.5" filter="url(#rough)"/>`;
 }
 
-function defs(p, sketch) {
+// Black-and-white technical-grid background defs (grid_light theme) for a square
+// slide: a fine line grid + "+" intersection ticks, a radial luminance mask
+// (crisp center, fades at the borders) and a soft dark center vignette.
+function gridSlideDefs() {
+  return (
+    `<pattern id="grid" width="44" height="44" patternUnits="userSpaceOnUse"><path d="M44 0H0V44" fill="none" stroke="#dadde3" stroke-width="1.2"/></pattern>` +
+    `<pattern id="plus" width="88" height="88" patternUnits="userSpaceOnUse"><path d="M44 37V51M37 44H51" fill="none" stroke="#b7bcc6" stroke-width="1.8" stroke-linecap="round"/></pattern>` +
+    `<radialGradient id="gfade" cx="50%" cy="42%" r="62%"><stop offset="0" stop-color="#ffffff" stop-opacity="1"/><stop offset="0.6" stop-color="#ffffff" stop-opacity="0.5"/><stop offset="1" stop-color="#ffffff" stop-opacity="0"/></radialGradient>` +
+    `<mask id="gmask"><rect width="${SIZE}" height="${SIZE}" fill="url(#gfade)"/></mask>` +
+    `<radialGradient id="gctr" cx="50%" cy="40%" r="58%"><stop offset="0" stop-color="#1a1a1a" stop-opacity="0.06"/><stop offset="1" stop-color="#1a1a1a" stop-opacity="0"/></radialGradient>`
+  );
+}
+
+// gradient_mesh / gradient_geo square-slide background pieces, keyed to a preset.
+//
+// PERF: the mesh aurora used a big feGaussianBlur on large circles — that single
+// filter cost ~10s per slide at 2160px (blur is O(radius·area·scale)). We get the
+// SAME soft glow with radial-gradient "soft circles" (opaque center → transparent
+// edge), which need no blur filter → ~20-30x faster, visually identical.
+function gradientSlideDefs(G, mesh) {
+  if (!mesh) {
+    return `<radialGradient id="gradR" cx="82%" cy="8%" r="95%"><stop offset="0" stop-color="${G.stops[0]}"/><stop offset="0.45" stop-color="${G.stops[1]}"/><stop offset="0.82" stop-color="${G.stops[2]}" stop-opacity="0.35"/><stop offset="1" stop-color="${G.stops[2]}" stop-opacity="0"/></radialGradient>`;
+  }
+  // A soft radial that mimics a blurred blob: full-ish center fading to nothing.
+  const soft = (id, c) =>
+    `<radialGradient id="${id}" cx="50%" cy="50%" r="50%"><stop offset="0" stop-color="${c}" stop-opacity="0.95"/><stop offset="0.42" stop-color="${c}" stop-opacity="0.42"/><stop offset="0.72" stop-color="${c}" stop-opacity="0.12"/><stop offset="1" stop-color="${c}" stop-opacity="0"/></radialGradient>`;
+  return (
+    soft('gb0', G.stops[0]) + soft('gb1', G.stops[1]) + soft('gb2', G.stops[2]) +
+    // Left + bottom scrims so left-aligned text stays crisp over the aurora.
+    `<linearGradient id="gscrimL" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#07070e" stop-opacity="0.9"/><stop offset="0.5" stop-color="#07070e" stop-opacity="0.35"/><stop offset="1" stop-color="#07070e" stop-opacity="0"/></linearGradient>` +
+    `<linearGradient id="gscrimB" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#07070e" stop-opacity="0.8"/><stop offset="0.32" stop-color="#07070e" stop-opacity="0"/></linearGradient>` +
+    `<radialGradient id="gspot" cx="78%" cy="22%" r="70%"><stop offset="0" stop-color="#ffffff" stop-opacity="0.05"/><stop offset="1" stop-color="#ffffff" stop-opacity="0"/></radialGradient>` +
+    `<pattern id="gdot" width="27" height="27" patternUnits="userSpaceOnUse"><circle cx="1.3" cy="1.3" r="1.3" fill="#ffffff" opacity="0.05"/></pattern>`
+  );
+}
+
+// Premium dark mesh: a near-black base with a vivid aurora clustered to the TOP
+// and RIGHT (away from the left-aligned text column), then directional scrims so
+// the text always sits on near-black and stays crisp. Glows are radial-gradient
+// circles (no blur filter) — their radius covers the spread the blur used to add.
+function gradientMeshSlideBg(G) {
+  const blob = (cx, cy, r, id, o) => `<circle cx="${cx}" cy="${cy}" r="${r}" fill="url(#${id})" opacity="${o}"/>`;
+  return (
+    `<rect width="${SIZE}" height="${SIZE}" fill="#08080f"/>` +
+    blob(SIZE * 0.74, SIZE * 0.06, 510, 'gb0', 0.72) +
+    blob(SIZE * 1.02, SIZE * 0.32, 540, 'gb1', 0.74) +
+    blob(SIZE * 0.5, SIZE * -0.06, 470, 'gb1', 0.5) +
+    blob(SIZE * 0.18, SIZE * 1.04, 490, 'gb2', 0.62) +
+    blob(SIZE * 0.98, SIZE * 0.92, 480, 'gb2', 0.5) +
+    `<rect width="${SIZE}" height="${SIZE}" fill="url(#gdot)"/>` +
+    `<rect width="${SIZE}" height="${SIZE}" fill="url(#gspot)"/>` +
+    `<rect width="${SIZE}" height="${SIZE}" fill="url(#gscrimL)"/>` +
+    `<rect width="${SIZE}" height="${SIZE}" fill="url(#gscrimB)"/>` +
+    `<rect x="0" y="0" width="14" height="${SIZE}" fill="${G.onDark}"/>`
+  );
+}
+
+function gradientGeoSlideBg(G) {
+  const ring = (cx, cy, r, c, sw, o) => `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${c}" stroke-width="${sw}" opacity="${o}"/>`;
+  const tri = (cx, cy, s, c, o) => `<path d="M${cx} ${cy - s}L${cx + s} ${cy + s * 0.85}L${cx - s} ${cy + s * 0.85}Z" fill="${c}" opacity="${o}"/>`;
+  const dot = (cx, cy, r, c, o) => `<circle cx="${cx}" cy="${cy}" r="${r}" fill="${c}" opacity="${o}"/>`;
+  return (
+    `<rect width="${SIZE}" height="${SIZE}" fill="#ffffff"/>` +
+    `<rect width="${SIZE}" height="${SIZE}" fill="url(#gradR)" opacity="0.16"/>` +
+    ring(SIZE - 50, 140, 120, G.stops[1], 15, 0.16) +
+    ring(70, SIZE - 180, 90, G.stops[0], 13, 0.14) +
+    tri(SIZE - 110, SIZE - 150, 58, G.stops[2], 0.12) +
+    dot(120, SIZE - 110, 10, G.stops[0], 0.4) +
+    dot(SIZE - 90, 70, 8, G.stops[1], 0.4) +
+    `<rect x="0" y="0" width="14" height="${SIZE}" fill="${G.onLight}"/>`
+  );
+}
+
+function defs(p, sketch, grid, extraDefs = '') {
   return (
     `<defs>` +
     `<linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">` +
@@ -106,12 +195,25 @@ function defs(p, sketch) {
     (sketch
       ? `<filter id="rough" x="-6%" y="-6%" width="112%" height="112%"><feTurbulence type="turbulence" baseFrequency="0.013" numOctaves="2" seed="7" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="3" xChannelSelector="R" yChannelSelector="G"/></filter>`
       : '') +
+    (grid ? gridSlideDefs() : '') +
+    extraDefs +
     `</defs>`
   );
 }
 
-function background(p, sketch) {
+function background(p, sketch, grid, gradBg) {
+  if (gradBg) return gradBg;
   const out = [`<rect width="${SIZE}" height="${SIZE}" fill="${p.dark ? 'url(#bg)' : p.bg}"/>`];
+
+  if (grid) {
+    // Line grid + "+" intersection ticks, crisp in the center and fading to the
+    // borders (luminance mask), over a soft dark center vignette.
+    out.push(`<rect width="${SIZE}" height="${SIZE}" fill="url(#grid)" mask="url(#gmask)"/>`);
+    out.push(`<rect width="${SIZE}" height="${SIZE}" fill="url(#plus)" mask="url(#gmask)"/>`);
+    out.push(`<rect width="${SIZE}" height="${SIZE}" fill="url(#gctr)"/>`);
+    out.push(`<rect x="0" y="0" width="14" height="${SIZE}" fill="${p.accent}"/>`);
+    return out.join('');
+  }
 
   if (sketch) {
     // Ruled-paper feel: faint horizontal guide lines + a left margin rule, then
@@ -270,7 +372,7 @@ function renderCover(p, st, sketch, { title, body, eyebrow }) {
 }
 
 // ── CONTENT (middle): ONE idea — title + scannable bullets (+ optional stat). ─
-function renderContent(p, st, sketch, index, { title, body, icon, bullets, stat }) {
+function renderContent(p, st, sketch, grid, index, { title, body, icon, bullets, stat }) {
   const out = [];
   // Big faint slide-number watermark for a sense of sequence.
   out.push(
@@ -284,9 +386,13 @@ function renderContent(p, st, sketch, index, { title, body, icon, bullets, stat 
   // Title baseline well below the icon tile (no overlap).
   let y = titleBlock(out, p, sketch, title, PAD, tileY + tileSize + 78, 52, 26, 2, p.accent);
   // Underline + a faint full-width divider that separates title from bullets.
+  // The full-width divider is skipped on the grid theme: it collides with the
+  // background grid lines and reads as a stray doubled line.
   if (!sketch) {
     out.push(titleRule(p, st, PAD, y + 26, p.accent));
-    out.push(`<line x1="${PAD}" y1="${y + 52}" x2="${SIZE - PAD}" y2="${y + 52}" stroke="${p.fg}" stroke-width="1" opacity="0.1"/>`);
+    if (!grid) {
+      out.push(`<line x1="${PAD}" y1="${y + 52}" x2="${SIZE - PAD}" y2="${y + 52}" stroke="${p.fg}" stroke-width="1" opacity="0.1"/>`);
+    }
     y += 34;
   }
 
@@ -388,27 +494,39 @@ function renderCta(p, st, sketch, { title, body, icon, brandHandle, brandHandleT
  * @param {{colorTheme?:string, brandHandle?:string|null, index:number, total:number}} opts
  * @returns {string} raw SVG
  */
-function buildCarouselSlideSvg(slide, { colorTheme = 'dark_tech', brandHandle = null, brandHandleType = 'account', index = 0, total = 1 } = {}) {
-  const p = PALETTES[colorTheme] || PALETTES.dark_tech;
-  const st = STYLE[colorTheme] || STYLE.dark_tech;
+function buildCarouselSlideSvg(slide, { colorTheme = 'dark_tech', brandHandle = null, brandHandleType = 'account', index = 0, total = 1, gradientPreset = 'indigo' } = {}) {
   const sketch = colorTheme === 'sketch_notes';
+  const grid = colorTheme === 'grid_light';
+  const gradientMesh = colorTheme === 'gradient_mesh';
+  const gradientGeo = colorTheme === 'gradient_geo';
+  const gradientTheme = gradientMesh || gradientGeo;
+  const G = resolveGradient(gradientPreset);
+
+  let p = PALETTES[colorTheme] || PALETTES.dark_tech;
+  if (gradientTheme) {
+    p = { ...p, accent: gradientMesh ? G.onDark : G.onLight, accent2: gradientMesh ? G.stops[2] : G.stops[0] };
+  }
+  const st = STYLE[colorTheme] || STYLE.dark_tech;
   const s = slide || {};
   const kind = s.kind || (index === 0 ? 'cover' : index === total - 1 ? 'cta' : 'content');
 
   let body;
   if (kind === 'cover') body = renderCover(p, st, sketch, s);
   else if (kind === 'cta') body = renderCta(p, st, sketch, { ...s, brandHandle, brandHandleType });
-  else body = renderContent(p, st, sketch, index, s);
+  else body = renderContent(p, st, sketch, grid, index, s);
 
   // Editorial: thin ruled bands top + bottom for a newspaper feel.
   const rules = st.rule && !sketch
     ? `<line x1="${PAD}" y1="${PAD - 18}" x2="${SIZE - PAD}" y2="${PAD - 18}" stroke="${p.fg}" stroke-width="2"/>`
     : '';
 
+  const gradBg = gradientTheme ? (gradientMesh ? gradientMeshSlideBg(G) : gradientGeoSlideBg(G)) : null;
+  const gradDefs = gradientTheme ? gradientSlideDefs(G, gradientMesh) : '';
+
   return (
     `<svg xmlns="http://www.w3.org/2000/svg" width="${SIZE}" height="${SIZE}" viewBox="0 0 ${SIZE} ${SIZE}">` +
-    defs(p, sketch) +
-    background(p, sketch) +
+    defs(p, sketch, grid, gradDefs) +
+    background(p, sketch, grid, gradBg) +
     rules +
     body +
     chrome(p, sketch, index, total, brandHandle) +

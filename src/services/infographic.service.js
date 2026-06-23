@@ -17,6 +17,8 @@
 // Canvas 1200x1500 to match the resvg render pipeline.
 // ---------------------------------------------------------------------------
 
+const { resolveGradient } = require('../constants/gradients');
+
 const PALETTES = {
   dark_tech:    { dark: true,  bg: '#0b1220', bg2: '#111a2e', accent: '#38bdf8', accent2: '#818cf8' },
   dark_gold:    { dark: true,  bg: '#0a0a0a', bg2: '#1a1100', accent: '#f5a623', accent2: '#ffd700' },
@@ -24,6 +26,14 @@ const PALETTES = {
   pastel_purple:{ dark: false, bg: '#f5f0ff', bg2: '#ebe0f5', accent: '#7c3aed', accent2: '#c026d3' },
   editorial:    { dark: false, bg: '#fafaf5', bg2: '#f0ede6', accent: '#dc2626', accent2: '#1c1c1c' },
   warm_cream:   { dark: false, bg: '#fef9e7', bg2: '#fef0c3', accent: '#d97706', accent2: '#b45309' },
+  neon_aurora:  { dark: false, bg: '#ffffff', bg2: '#faf5ff', accent: '#c026d3', accent2: '#7c3aed' },
+  emerald_lux:  { dark: false, bg: '#ffffff', bg2: '#ecfdf5', accent: '#059669', accent2: '#d97706' },
+  sunset_coral: { dark: false, bg: '#fff5f0', bg2: '#ffe3d3', accent: '#f97316', accent2: '#ec4899' },
+  mono_slate:   { dark: false, bg: '#fafafa', bg2: '#f4f4f5', accent: '#6366f1', accent2: '#18181b' },
+  grid_light:   { dark: false, bg: '#ffffff', bg2: '#fafafa', accent: '#1a1a1a', accent2: '#525252' },
+  // Gradient themes — accent/accent2 are overridden per chosen preset at render.
+  gradient_mesh:{ dark: true,  bg: '#0b0b14', bg2: '#12101e', accent: '#a855f7', accent2: '#ec4899' },
+  gradient_geo: { dark: false, bg: '#ffffff', bg2: '#faf8ff', accent: '#6d28d9', accent2: '#ec4899' },
   sketch_notes: { dark: false, bg: '#fdfcf7', bg2: '#f7f4ea', accent: '#2563eb', accent2: '#16a34a' },
 };
 
@@ -37,6 +47,13 @@ const THEME_STYLE = {
   pastel_purple:{ rx: 20, glow: false, multi: true,  palette: ['#7c3aed', '#2563eb', '#16a34a', '#db2777'] },
   editorial:    { rx: 7,  glow: false, multi: false, palette: ['#dc2626', '#1c1c1c'], border: '#1c1c1c', borderW: 1.6 },
   warm_cream:   { rx: 18, glow: false, multi: false, palette: ['#d97706', '#f59e0b', '#b45309', '#92400e'] },
+  neon_aurora:  { rx: 20, glow: false, multi: true,  palette: ['#c026d3', '#7c3aed', '#0891b2', '#db2777'] },
+  emerald_lux:  { rx: 18, glow: false, multi: false, palette: ['#059669', '#d97706', '#0d9488', '#15803d'] },
+  sunset_coral: { rx: 20, glow: false, multi: true,  palette: ['#f97316', '#ec4899', '#f59e0b', '#fb7185'] },
+  mono_slate:   { rx: 10, glow: false, multi: false, palette: ['#6366f1', '#18181b'], border: '#e4e4e7', borderW: 1.2 },
+  grid_light:   { rx: 14, glow: false, multi: false, palette: ['#1a1a1a', '#525252', '#262626', '#404040'], border: '#e2e8f0', borderW: 1.2 },
+  gradient_mesh:{ rx: 20, glow: true,  multi: false, palette: ['#a855f7'] },
+  gradient_geo: { rx: 16, glow: false, multi: false, palette: ['#6d28d9'], border: '#ece8f5', borderW: 1.2 },
   sketch_notes: { rx: 14, glow: false, multi: true,  palette: ['#2563eb', '#16a34a', '#dc2626', '#d97706', '#7c3aed'] },
 };
 
@@ -118,11 +135,86 @@ function sparkle(cx, cy, r, color) {
   return `<path d="M${cx} ${cy - r}L${cx + r * 0.32} ${cy - r * 0.32}L${cx + r} ${cy}L${cx + r * 0.32} ${cy + r * 0.32}L${cx} ${cy + r}L${cx - r * 0.32} ${cy + r * 0.32}L${cx - r} ${cy}L${cx - r * 0.32} ${cy - r * 0.32}Z" fill="${color}" opacity="0.55" filter="url(#rough)"/>`;
 }
 
-function buildInfographicSvg(content, themeKey = 'dark_tech') {
+// Black-and-white technical-grid background defs (grid_light theme): a fine line
+// grid + "+" tick marks at major intersections, a radial luminance mask so the
+// grid is crisp in the CENTER and fades to nothing at the borders, and a soft
+// dark vignette from the center for depth.
+function gridDefs(W, H) {
+  return (
+    `<pattern id="grid" width="48" height="48" patternUnits="userSpaceOnUse"><path d="M48 0H0V48" fill="none" stroke="#dadde3" stroke-width="1.2"/></pattern>` +
+    `<pattern id="plus" width="96" height="96" patternUnits="userSpaceOnUse"><path d="M48 41V55M41 48H55" fill="none" stroke="#b7bcc6" stroke-width="1.8" stroke-linecap="round"/></pattern>` +
+    `<radialGradient id="gfade" cx="50%" cy="40%" r="62%"><stop offset="0" stop-color="#ffffff" stop-opacity="1"/><stop offset="0.6" stop-color="#ffffff" stop-opacity="0.5"/><stop offset="1" stop-color="#ffffff" stop-opacity="0"/></radialGradient>` +
+    `<mask id="gmask"><rect width="${W}" height="${H}" fill="url(#gfade)"/></mask>` +
+    `<radialGradient id="gctr" cx="50%" cy="38%" r="60%"><stop offset="0" stop-color="#1a1a1a" stop-opacity="0.05"/><stop offset="1" stop-color="#1a1a1a" stop-opacity="0"/></radialGradient>`
+  );
+}
+
+// Gradient-theme defs. PERF: the dark "mesh" aurora uses radial-gradient soft
+// circles (opaque center → transparent edge) instead of a big feGaussianBlur on
+// large circles — same glow, ~20-30x cheaper to rasterize (no blur filter).
+function gradientDefs(G, mesh) {
+  if (!mesh) {
+    return `<radialGradient id="gradR" cx="84%" cy="8%" r="95%"><stop offset="0" stop-color="${G.stops[0]}"/><stop offset="0.45" stop-color="${G.stops[1]}"/><stop offset="0.82" stop-color="${G.stops[2]}" stop-opacity="0.35"/><stop offset="1" stop-color="${G.stops[2]}" stop-opacity="0"/></radialGradient>`;
+  }
+  const soft = (id, c) =>
+    `<radialGradient id="${id}" cx="50%" cy="50%" r="50%"><stop offset="0" stop-color="${c}" stop-opacity="0.92"/><stop offset="0.42" stop-color="${c}" stop-opacity="0.4"/><stop offset="0.72" stop-color="${c}" stop-opacity="0.12"/><stop offset="1" stop-color="${c}" stop-opacity="0"/></radialGradient>`;
+  return (
+    soft('gb0', G.stops[0]) + soft('gb1', G.stops[1]) + soft('gb2', G.stops[2]) +
+    `<radialGradient id="igscrim" cx="50%" cy="46%" r="64%"><stop offset="0" stop-color="#07070e" stop-opacity="0.62"/><stop offset="0.6" stop-color="#07070e" stop-opacity="0.3"/><stop offset="1" stop-color="#07070e" stop-opacity="0"/></radialGradient>` +
+    `<pattern id="gdot" width="28" height="28" patternUnits="userSpaceOnUse"><circle cx="1.3" cy="1.3" r="1.3" fill="#ffffff" opacity="0.045"/></pattern>`
+  );
+}
+
+// gradient_mesh background: near-black canvas + vivid corner auroras (radial-glow
+// circles) + a dot texture, then a soft radial CENTER scrim that grounds the hero
+// text/cards. The circle radii cover the spread the old blur used to add.
+function gradientMeshBg(W, H, G) {
+  const blob = (cx, cy, r, id, o) => `<circle cx="${cx}" cy="${cy}" r="${r}" fill="url(#${id})" opacity="${o}"/>`;
+  return (
+    `<rect width="${W}" height="${H}" fill="#08080f"/>` +
+    blob(W * 0.12, H * 0.07, 620, 'gb0', 0.62) +
+    blob(W * 0.9, H * 0.12, 660, 'gb1', 0.64) +
+    blob(W * 0.88, H * 0.92, 660, 'gb2', 0.56) +
+    blob(W * 0.1, H * 0.9, 620, 'gb1', 0.5) +
+    `<rect width="${W}" height="${H}" fill="url(#gdot)"/>` +
+    `<rect width="${W}" height="${H}" fill="url(#igscrim)"/>`
+  );
+}
+
+// gradient_geo background: white canvas + a soft corner gradient wash + sharp
+// geometric shapes (rings, triangle, dots) kept to the EDGES, never over text.
+function gradientGeoBg(W, H, G) {
+  const ring = (cx, cy, r, c, sw, o) => `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${c}" stroke-width="${sw}" opacity="${o}"/>`;
+  const tri = (cx, cy, s, c, o) => `<path d="M${cx} ${cy - s}L${cx + s} ${cy + s * 0.85}L${cx - s} ${cy + s * 0.85}Z" fill="${c}" opacity="${o}"/>`;
+  const dot = (cx, cy, r, c, o) => `<circle cx="${cx}" cy="${cy}" r="${r}" fill="${c}" opacity="${o}"/>`;
+  return (
+    `<rect width="${W}" height="${H}" fill="#ffffff"/>` +
+    `<rect width="${W}" height="${H}" fill="url(#gradR)" opacity="0.16"/>` +
+    ring(W - 60, 150, 130, G.stops[1], 16, 0.16) +
+    ring(70, H - 280, 100, G.stops[0], 14, 0.14) +
+    tri(W - 120, H - 180, 64, G.stops[2], 0.12) +
+    tri(90, 250, 40, G.stops[1], 0.12) +
+    dot(150, H - 130, 11, G.stops[0], 0.4) +
+    dot(W - 70, H - 90, 9, G.stops[2], 0.4) +
+    dot(W - 150, 70, 8, G.stops[1], 0.4)
+  );
+}
+
+function buildInfographicSvg(content, themeKey = 'dark_tech', gradientPreset = 'indigo') {
   const c = content || {};
-  const p = palette(themeKey);
-  const st = THEME_STYLE[themeKey] || THEME_STYLE.dark_tech;
   const sketch = themeKey === 'sketch_notes';
+  const grid = themeKey === 'grid_light';
+  const gradientMesh = themeKey === 'gradient_mesh';
+  const gradientGeo = themeKey === 'gradient_geo';
+  const gradientTheme = gradientMesh || gradientGeo;
+  const G = resolveGradient(gradientPreset);
+
+  let p = palette(themeKey);
+  // Gradient themes derive their accent from the chosen preset.
+  if (gradientTheme) {
+    p = { ...p, accent: gradientMesh ? G.onDark : G.onLight, accent2: gradientMesh ? G.stops[2] : G.stops[0] };
+  }
+  const st = THEME_STYLE[themeKey] || THEME_STYLE.dark_tech;
   const W = 1200, H = 1500, PAD = 64, innerW = W - PAD * 2;
   const FONT = 'Arial, Helvetica, sans-serif';
 
@@ -185,6 +277,8 @@ function buildInfographicSvg(content, themeKey = 'dark_tech') {
     `<filter id="sh" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="5" stdDeviation="${sketch ? 6 : 12}" flood-color="#000000" flood-opacity="${sketch ? 0.16 : p.dark ? 0.4 : 0.1}"/></filter>` +
     `<filter id="glow" x="-80%" y="-80%" width="260%" height="260%"><feGaussianBlur stdDeviation="9"/></filter>` +
     (sketch ? `<filter id="rough" x="-6%" y="-6%" width="112%" height="112%"><feTurbulence type="turbulence" baseFrequency="0.013" numOctaves="2" seed="7" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="3" xChannelSelector="R" yChannelSelector="G"/></filter>` : '') +
+    (grid ? gridDefs(W, H) : '') +
+    (gradientTheme ? gradientDefs(G, gradientMesh) : '') +
     `</defs>`
   );
   out.push(`<rect width="${W}" height="${H}" fill="url(#bg)"/>`);
@@ -196,6 +290,14 @@ function buildInfographicSvg(content, themeKey = 'dark_tech') {
     out.push(sparkle(W - 120, 150, 13, MARKERS[2]) + sparkle(150, 470, 10, MARKERS[1]) +
              sparkle(W - 90, 700, 11, MARKERS[3]) + sparkle(120, 980, 9, MARKERS[4]) +
              sparkle(W - 140, 1080, 12, MARKERS[0]));
+  } else if (grid) {
+    // Line grid + "+" intersection ticks, both crisp in the center and fading to
+    // nothing at the borders (luminance mask), over a soft dark center vignette.
+    out.push(`<rect width="${W}" height="${H}" fill="url(#grid)" mask="url(#gmask)"/>`);
+    out.push(`<rect width="${W}" height="${H}" fill="url(#plus)" mask="url(#gmask)"/>`);
+    out.push(`<rect width="${W}" height="${H}" fill="url(#gctr)"/>`);
+  } else if (gradientTheme) {
+    out.push(gradientMesh ? gradientMeshBg(W, H, G) : gradientGeoBg(W, H, G));
   } else {
     out.push(`<circle cx="${W - 90}" cy="180" r="230" fill="${p.accent}" opacity="0.06"/>`);
     out.push(`<circle cx="70" cy="${H - 320}" r="190" fill="${p.accent2}" opacity="0.06"/>`);

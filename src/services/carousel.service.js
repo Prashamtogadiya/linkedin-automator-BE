@@ -9,6 +9,11 @@ const PALETTES = {
   pastel_purple: { bg: '#f5f0ff', fg: '#2a1b3d', accent: '#7c3aed', muted: '#7a6e90' },
   editorial: { bg: '#fafaf5', fg: '#1a1a1a', accent: '#dc2626', muted: '#6b6b66' },
   warm_cream: { bg: '#fef9e7', fg: '#3a2e10', accent: '#d97706', muted: '#8a7a4a' },
+  neon_aurora: { bg: '#ffffff', fg: '#1a0b2e', accent: '#c026d3', muted: '#8b7a9e' },
+  emerald_lux: { bg: '#ffffff', fg: '#052e1a', accent: '#059669', muted: '#5f7d70' },
+  sunset_coral: { bg: '#fff5f0', fg: '#4a1f12', accent: '#f97316', muted: '#9e7a6a' },
+  mono_slate: { bg: '#fafafa', fg: '#18181b', accent: '#6366f1', muted: '#71717a' },
+  grid_light: { bg: '#ffffff', fg: '#111827', accent: '#1a1a1a', muted: '#6b7280' },
   sketch_notes: { bg: '#fdfcf7', fg: '#1f2937', accent: '#2563eb', muted: '#6b7280' },
   cartoon_doodle: { bg: '#ffffff', fg: '#111827', accent: '#16a34a', muted: '#6b7280' },
 };

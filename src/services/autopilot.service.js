@@ -33,7 +33,13 @@ class AutopilotService {
       'postType',
       'generateImage',
       'colorTheme',
+      'gradientPreset',
       'brandHandle',
+      'postFormat',
+      'slideStyle',
+      'slideCount',
+      'captionLength',
+      'brandHandleType',
     ];
     const set = {};
     for (const k of allowed) if (updates[k] !== undefined) set[k] = updates[k];
@@ -101,24 +107,46 @@ class AutopilotService {
   /** Generates one autopilot post for a due config, honoring its mode. */
   static async runOne(cfg) {
     const topic = await AutopilotService.pickTopic(cfg.linkedinUserId);
+    const isCarousel = cfg.postFormat === 'carousel';
 
-    const post = await AgentService.generateDraft({
-      linkedinUserId: cfg.linkedinUserId,
-      mode: 'quick',
-      topic,
-      postType: cfg.postType || 'Insight',
-      generateImage: cfg.generateImage,
-      colorTheme: cfg.colorTheme,
-      brandHandle: cfg.brandHandle,
-      provider: cfg.provider,
-      source: 'autopilot',
-    });
+    // Generate the draft in the configured format (text post or carousel).
+    const post = isCarousel
+      ? await AgentService.generateCarousel({
+          linkedinUserId: cfg.linkedinUserId,
+          topic,
+          slideCount: cfg.slideCount,
+          slideStyle: cfg.slideStyle,
+          captionLength: cfg.captionLength,
+          colorTheme: cfg.colorTheme,
+          gradientPreset: cfg.gradientPreset,
+          brandHandle: cfg.brandHandle,
+          brandHandleType: cfg.brandHandleType,
+          provider: cfg.provider,
+          source: 'autopilot',
+        })
+      : await AgentService.generateDraft({
+          linkedinUserId: cfg.linkedinUserId,
+          mode: 'quick',
+          topic,
+          postType: cfg.postType || 'Insight',
+          generateImage: cfg.generateImage,
+          colorTheme: cfg.colorTheme,
+          gradientPreset: cfg.gradientPreset,
+          brandHandle: cfg.brandHandle,
+          provider: cfg.provider,
+          source: 'autopilot',
+        });
 
     if (cfg.mode === 'auto_publish') {
       try {
-        await AgentService.publishPost(String(post._id), cfg.linkedinUserId);
+        // publish* already mark FAILED + log on error; carousels publish as a
+        // LinkedIn document (rendered slides), text posts as a normal share.
+        if (isCarousel) {
+          await AgentService.publishCarousel(String(post._id), cfg.linkedinUserId);
+        } else {
+          await AgentService.publishPost(String(post._id), cfg.linkedinUserId);
+        }
       } catch (err) {
-        // publishPost already marks FAILED + logs; surface on the config too.
         cfg.lastError = err instanceof Error ? err.message : 'Publish failed.';
       }
     }
@@ -141,7 +169,15 @@ class AutopilotService {
         const key = localKey(now, tz);
 
         const dayMatch = (cfg.daysOfWeek || []).includes(day);
-        const timeMatch = hour === cfg.hour && minute === cfg.minute;
+        // Catch-up window instead of an exact-minute match: if the per-minute tick
+        // is delayed (event loop briefly blocked by a heavy render, or a restart),
+        // the target minute could be skipped entirely. Fire if the local time has
+        // REACHED the target and is within 15 min past it, so a late tick still
+        // runs the same day. lastRunKey keeps it once-per-day.
+        const targetMins = cfg.hour * 60 + cfg.minute;
+        const nowMins = hour * 60 + minute;
+        const minutesPast = nowMins - targetMins;
+        const timeMatch = minutesPast >= 0 && minutesPast <= 15;
         const alreadyRan = cfg.lastRunKey === key;
 
         if (!dayMatch || !timeMatch || alreadyRan) continue;

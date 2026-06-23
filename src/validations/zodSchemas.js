@@ -5,7 +5,9 @@ const topicField = z
   .min(3, { message: 'Topic must be at least 3 characters long.' })
   .max(500, { message: 'Topic must not exceed 500 characters.' });
 
-const VALID_COLOR_THEMES = ['dark_tech', 'dark_gold', 'light_blue', 'pastel_purple', 'editorial', 'warm_cream', 'sketch_notes', 'cartoon_doodle'];
+const VALID_COLOR_THEMES = ['dark_tech', 'dark_gold', 'light_blue', 'pastel_purple', 'editorial', 'warm_cream', 'neon_aurora', 'emerald_lux', 'sunset_coral', 'mono_slate', 'grid_light', 'gradient_mesh', 'gradient_geo', 'sketch_notes', 'cartoon_doodle'];
+
+const VALID_GRADIENTS = ['indigo', 'sunset', 'ocean', 'emerald', 'rose', 'amber', 'slate'];
 
 const generateSchema = z
   .object({
@@ -15,6 +17,7 @@ const generateSchema = z
     brief: z.string().max(2000).optional(),
     generateImage: z.boolean().optional(),
     colorTheme: z.enum(VALID_COLOR_THEMES).optional(),
+  gradientPreset: z.enum(VALID_GRADIENTS).optional(),
     brandHandle: z.string().max(50).optional(),
     provider: z.enum(['claude', 'free']).optional(),
   })
@@ -84,6 +87,7 @@ const carouselGenerateSchema = z.object({
   captionLength: z.enum(['short', 'detailed', 'standard']).optional(),
   provider: z.enum(['claude', 'free']).optional(),
   colorTheme: z.enum(VALID_COLOR_THEMES).optional(),
+  gradientPreset: z.enum(VALID_GRADIENTS).optional(),
   brandHandle: z.string().max(60).optional(),
   // What the corner badge / last-slide cue represents: an account ("Follow @x")
   // or the post topic (shown as a plain tag, no "Follow" verb).
@@ -114,6 +118,7 @@ const manualCreateSchema = z.object({
   topic: z.string().max(500).optional(),
   hashtags: z.array(z.string().max(60)).max(15).optional(),
   colorTheme: z.enum(VALID_COLOR_THEMES).optional(),
+  gradientPreset: z.enum(VALID_GRADIENTS).optional(),
   brandHandle: z.string().max(50).optional(),
 });
 
@@ -128,7 +133,13 @@ const autopilotSchema = z.object({
   postType: z.string().max(60).optional(),
   generateImage: z.boolean().optional(),
   colorTheme: z.enum(VALID_COLOR_THEMES).optional(),
+  gradientPreset: z.enum(VALID_GRADIENTS).optional(),
   brandHandle: z.string().max(50).nullable().optional(),
+  postFormat: z.enum(['text', 'carousel']).optional(),
+  slideStyle: z.enum(['text', 'image']).optional(),
+  slideCount: z.number().int().min(3).max(10).optional(),
+  captionLength: z.enum(['short', 'standard', 'detailed']).optional(),
+  brandHandleType: z.enum(['account', 'topic']).optional(),
 });
 
 module.exports = {
