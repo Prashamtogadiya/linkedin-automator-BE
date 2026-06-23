@@ -1062,7 +1062,9 @@ class AgentService {
       '- Every slide carries a specific detail from the research — prefer the exact term ("covering index", "p99", "INCR + TTL") over the vague one ("performance", "a counter").\n' +
       '- Slides build on each other in order — a real progression, not 6 disconnected facts.\n' +
       '- No buzzwords (game-changer, leverage, unlock, seamless, robust, powerful). No emojis. No hashtags. No markdown. No backticks. Invent no numbers.\n\n' +
-      (captionLength === 'detailed'
+      (captionLength === 'standard'
+        ? 'CAPTION: the post text that sits above the document — 3-4 short paragraphs (1-3 sentences each), close to a normal LinkedIn post but a touch shorter: the hook, then the context and the why-it-matters, then a line that earns the swipe into the document. Reads as a complete standalone post, not a teaser. No hashtags.'
+        : captionLength === 'detailed'
         ? 'CAPTION: the post text that sits above the document — 4-6 short lines across 2 small paragraphs: the hook, plus one extra line of concrete context (the why-it-matters or the specific stakes) that earns the swipe. Still tight, NOT a full article. No hashtags.'
         : 'CAPTION: the post text (2-4 short lines) that sits above the document — a hook that earns the swipe. No hashtags.');
     // Open models drift into prose/reasoning — hard-pin JSON-only output.

@@ -81,7 +81,7 @@ const carouselGenerateSchema = z.object({
   brief: z.string().max(2000).optional(),
   slideCount: z.number().int().min(3).max(10).optional(),
   slideStyle: z.enum(['text', 'image']).optional(),
-  captionLength: z.enum(['short', 'detailed']).optional(),
+  captionLength: z.enum(['short', 'detailed', 'standard']).optional(),
   provider: z.enum(['claude', 'free']).optional(),
   colorTheme: z.enum(VALID_COLOR_THEMES).optional(),
   brandHandle: z.string().max(60).optional(),
