@@ -368,7 +368,7 @@ Return ONLY a JSON object (no prose, no code fences), EXACTLY this shape:
     {
       "icon": string,             // ONE icon name from the ICON LIST that fits this slide
       "bullets": [string],        // 2-3 SHORT scannable phrases (max 60 chars each) capturing the slide body. Return [] for the FIRST and LAST slide.
-      "stat": { "value": string, "label": string } | null   // OPTIONAL one real metric already in the slide (value "60%", label "faster cold start"). null if none.
+      "stat": { "value": string, "label": string } | null   // OPTIONAL. value = a SHORT metric TOKEN only: a number with optional unit, max 8 chars, MUST contain a digit (e.g. "60%", "200/s", "3x", "p99"). label = the short descriptor (e.g. "faster cold start"). NEVER put a phrase/sentence in value. null if no crisp metric.
     }
   ]
 }
@@ -378,7 +378,7 @@ ICON LIST (use ONLY these names): user, server, database, cloud, clock, lock, bo
 RULES:
 - The slides array length MUST equal the number of input slides, in the same order.
 - bullets: split the slide body into 2-3 tight, parallel points. Keep the original wording and facts — do NOT invent. No trailing punctuation. Abbreviate to fit 60 chars.
-- stat: ONLY when a real number/metric already appears in the slide. Never fabricate a number.
+- stat: ONLY when a real number/metric already appears in the slide. Never fabricate a number. value must be a short metric token (digit + optional unit, max 8 chars) — put any descriptive words in label, never in value. If the metric can't be expressed as such a token, set stat to null.
 - Pick the single most fitting icon per slide.
 - Output the JSON object ONLY, starting with { and ending with }.`;
 

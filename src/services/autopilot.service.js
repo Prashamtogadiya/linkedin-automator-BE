@@ -198,8 +198,9 @@ class AutopilotService {
         try {
           cfg.lastError = message;
           await cfg.save();
-        } catch {
-          /* ignore secondary save error */
+        } catch (saveErr) {
+          // Secondary failure persisting lastError — don't rethrow, but surface it.
+          console.error(`[Autopilot] Failed to persist lastError for ${cfg.linkedinUserId}: ${saveErr instanceof Error ? saveErr.message : saveErr}`);
         }
       }
     }

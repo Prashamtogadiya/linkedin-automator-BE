@@ -284,8 +284,9 @@ const logout = async (req, res) => {
         { $pull: { refreshTokens: { tokenHash } } }
       );
     }
-  } catch {
+  } catch (error) {
     // Best-effort revocation — always clear cookies
+    console.warn(`[Auth] logout token revocation failed: ${error instanceof Error ? error.message : 'Unknown error'}`);
   } finally {
     clearAuthCookies(res);
     res.status(200).json({ success: true, message: 'Logged out.' });
@@ -415,7 +416,8 @@ const linkedinCallback = async (req, res) => {
     let statePayload;
     try {
       statePayload = jwt.verify(stateParam, getJwtSecret());
-    } catch {
+    } catch (error) {
+      console.warn(`[Auth] linkedinCallback invalid state token: ${error instanceof Error ? error.message : 'Unknown error'}`);
       res.redirect(`${frontendUrl}?linkedin=error&reason=invalid_state`);
       return;
     }

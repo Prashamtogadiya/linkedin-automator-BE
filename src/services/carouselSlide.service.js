@@ -396,9 +396,17 @@ function renderContent(p, st, sketch, grid, index, { title, body, icon, bullets,
     y += 34;
   }
 
-  if (stat && stat.value) {
+  // Big hero stat is OFF: a giant number on every content slide (e.g. "10X",
+  // "300ms", "100ms" lifted from the topic) dominated the layout and ruled the
+  // design. The metric still lives in the bullets. Flip SHOW_HERO_STAT to re-
+  // enable; the guard below keeps it to a short metric token (digit, <=8 chars)
+  // so it can never hard-truncate mid-word like the old "200 API ca".
+  const SHOW_HERO_STAT = false;
+  const statVal = stat && stat.value != null ? String(stat.value).trim() : '';
+  const validStat = SHOW_HERO_STAT && /\d/.test(statVal) && statVal.length <= 8;
+  if (validStat) {
     y += 96;
-    const val = String(stat.value).slice(0, 10);
+    const val = statVal;
     out.push(
       `<text x="${PAD}" y="${y}" font-family="${FONT}" font-size="88" font-weight="800" fill="${p.fg}">${esc(val)}</text>`
     );

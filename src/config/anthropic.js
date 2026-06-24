@@ -51,6 +51,8 @@ class RetryableChatAnthropic {
       }
     }
 
+    const exhaustedMsg = lastError instanceof Error ? lastError.message : String(lastError);
+    console.error(`[Anthropic] Rate-limit retries exhausted after ${MAX_RETRIES} attempts: ${exhaustedMsg}`);
     throw lastError;
   }
 }
