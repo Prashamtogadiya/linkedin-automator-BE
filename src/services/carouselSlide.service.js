@@ -49,6 +49,7 @@ const PALETTES = {
   // Gradient themes — accent/accent2 overridden per chosen preset at render.
   gradient_mesh: { bg: '#0b0b14', bg2: '#12101e', fg: '#f5f3ff', accent: '#c4b5fd', accent2: '#ec4899', muted: '#9a92b5', dark: true },
   gradient_geo:  { bg: '#ffffff', bg2: '#faf8ff', fg: '#1a1330', accent: '#6d28d9', accent2: '#ec4899', muted: '#7c7391', dark: false },
+  gradient_aurora:{ bg: '#ffffff', bg2: '#faf7fd', fg: '#1a1330', accent: '#6d28d9', accent2: '#a855f7', muted: '#7c7391', dark: false },
   sketch_notes:  { bg: '#fdfcf7', bg2: '#f7f4ea', fg: '#1f2937', accent: '#2563eb', accent2: '#16a34a', muted: '#6b7280', dark: false },
   cartoon_doodle:{ bg: '#ffffff', bg2: '#f3f4f6', fg: '#111827', accent: '#16a34a', accent2: '#2563eb', muted: '#6b7280', dark: false },
 };
@@ -72,6 +73,7 @@ const STYLE = {
   grid_light:    { rx: 14, sq: false, multi: false, rule: false },
   gradient_mesh: { rx: 22, sq: false, multi: false, rule: false },
   gradient_geo:  { rx: 18, sq: false, multi: false, rule: false },
+  gradient_aurora:{ rx: 20, sq: false, multi: false, rule: false },
   sketch_notes:  { rx: 16, sq: false, multi: false, rule: false },
   cartoon_doodle:{ rx: 22, sq: false, multi: false, rule: false },
 };
@@ -183,6 +185,64 @@ function gradientGeoSlideBg(G) {
     dot(SIZE - 90, 70, 8, G.stops[1], 0.4) +
     `<rect x="0" y="0" width="14" height="${SIZE}" fill="${G.onLight}"/>`
   );
+}
+
+// gradient_aurora square-slide defs (ref-for-svg-2.pdf): soft pastel wash + a
+// directional white scrim that keeps the text column crisp.
+//
+// The wash uses a REAL feGaussianBlur (heavier than a radial-gradient fake, but
+// gives a truer watercolor bleed). The blur is applied ONCE to the whole blob
+// group (not per-circle) so the colors composite and BLEED into each other
+// before the single blur pass — cheaper and a smoother color mix. The render
+// runs on a worker thread (renderPool), so the extra cost never blocks the
+// request/scheduler loop. A wide filter region (-60%/220%) is required so the
+// large-stdDeviation blur of edge-anchored blobs is never clipped.
+function gradientAuroraSlideDefs(G) {
+  // userSpaceOnUse + explicit region: blobs sit partly off-canvas, and an
+  // objectBoundingBox region makes resvg compute a degenerate bbox and panic
+  // (geom.rs unwrap on None). A fixed user-space region avoids that entirely.
+  return (
+    `<filter id="gwblur" filterUnits="userSpaceOnUse" x="${-SIZE / 2}" y="${-SIZE / 2}" width="${SIZE * 2}" height="${SIZE * 2}" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="120"/></filter>` +
+    // White scrims sweep from the top and from the bottom; only the one opposite
+    // the wash anchor is painted per slide, keeping that slide's text on white.
+    `<linearGradient id="gwTop" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity="0.9"/><stop offset="0.5" stop-color="#ffffff" stop-opacity="0.35"/><stop offset="1" stop-color="#ffffff" stop-opacity="0"/></linearGradient>` +
+    `<linearGradient id="gwBot" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#ffffff" stop-opacity="0.92"/><stop offset="0.5" stop-color="#ffffff" stop-opacity="0.38"/><stop offset="1" stop-color="#ffffff" stop-opacity="0"/></linearGradient>`
+  );
+}
+
+// gradient_aurora background, varied PER SLIDE so the deck reads as designed:
+//   • cover (index 0)            → wash anchored at the BOTTOM (sweeps up)
+//   • every 3rd content slide    → two-color MIXTURE across the top corners
+//   • other content slides       → wash anchored at the TOP
+// A white scrim opposite the wash keeps each slide's text column crisp. Blobs
+// are flat-filled discs; the group-level feGaussianBlur turns them into the soft
+// pastel bleed. Radii are kept modest because the blur spreads them out.
+function gradientAuroraSlideBg(G, index, total) {
+  const blob = (cx, cy, r, c, o) => `<circle cx="${cx}" cy="${cy}" r="${r}" fill="${c}" opacity="${o}"/>`;
+  const out = [`<rect width="${SIZE}" height="${SIZE}" fill="#ffffff"/>`];
+  const isCover = index === 0;
+  const mix = !isCover && index % 3 === 2; // some pages = mixture of colors
+  let blobs;
+  if (isCover) {
+    blobs =
+      blob(SIZE * 0.28, SIZE * 1.05, 360, G.stops[0], 0.5) +
+      blob(SIZE * 0.74, SIZE * 1.02, 330, G.stops[1], 0.46) +
+      blob(SIZE * 1.04, SIZE * 0.82, 300, G.stops[2], 0.4);
+  } else if (mix) {
+    blobs =
+      blob(SIZE * 0.02, SIZE * -0.05, 330, G.stops[0], 0.48) +
+      blob(SIZE * 0.5, SIZE * -0.1, 320, G.stops[1], 0.4) +
+      blob(SIZE * 1.03, SIZE * 0.0, 350, G.stops[2], 0.5);
+  } else {
+    blobs =
+      blob(SIZE * 0.78, SIZE * -0.05, 350, G.stops[0], 0.5) +
+      blob(SIZE * 1.04, SIZE * 0.18, 320, G.stops[1], 0.42) +
+      blob(SIZE * 0.48, SIZE * -0.12, 300, G.stops[2], 0.34);
+  }
+  out.push(`<g filter="url(#gwblur)">${blobs}</g>`);
+  out.push(`<rect width="${SIZE}" height="${SIZE}" fill="url(#${isCover ? 'gwTop' : 'gwBot'})"/>`);
+  out.push(`<rect x="0" y="0" width="14" height="${SIZE}" fill="${G.onLight}"/>`);
+  return out.join('');
 }
 
 function defs(p, sketch, grid, extraDefs = '') {
@@ -507,7 +567,8 @@ function buildCarouselSlideSvg(slide, { colorTheme = 'dark_tech', brandHandle = 
   const grid = colorTheme === 'grid_light';
   const gradientMesh = colorTheme === 'gradient_mesh';
   const gradientGeo = colorTheme === 'gradient_geo';
-  const gradientTheme = gradientMesh || gradientGeo;
+  const gradientAurora = colorTheme === 'gradient_aurora';
+  const gradientTheme = gradientMesh || gradientGeo || gradientAurora;
   const G = resolveGradient(gradientPreset);
 
   let p = PALETTES[colorTheme] || PALETTES.dark_tech;
@@ -528,8 +589,12 @@ function buildCarouselSlideSvg(slide, { colorTheme = 'dark_tech', brandHandle = 
     ? `<line x1="${PAD}" y1="${PAD - 18}" x2="${SIZE - PAD}" y2="${PAD - 18}" stroke="${p.fg}" stroke-width="2"/>`
     : '';
 
-  const gradBg = gradientTheme ? (gradientMesh ? gradientMeshSlideBg(G) : gradientGeoSlideBg(G)) : null;
-  const gradDefs = gradientTheme ? gradientSlideDefs(G, gradientMesh) : '';
+  const gradBg = gradientTheme
+    ? (gradientAurora ? gradientAuroraSlideBg(G, index, total) : gradientMesh ? gradientMeshSlideBg(G) : gradientGeoSlideBg(G))
+    : null;
+  const gradDefs = gradientTheme
+    ? (gradientAurora ? gradientAuroraSlideDefs(G) : gradientSlideDefs(G, gradientMesh))
+    : '';
 
   return (
     `<svg xmlns="http://www.w3.org/2000/svg" width="${SIZE}" height="${SIZE}" viewBox="0 0 ${SIZE} ${SIZE}">` +

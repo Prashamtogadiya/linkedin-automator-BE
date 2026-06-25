@@ -1,10 +1,12 @@
 // ─────────────────────────────────────────────────────────────────────────────
 // GRADIENT PRESETS — user-selectable color sets for the gradient_mesh (dark,
-// glowing blobs) and gradient_geo (light, geometric shapes) themes.
+// glowing blobs), gradient_geo (light, geometric shapes) and gradient_aurora
+// (light, soft pastel wash) themes.
 //
 //   stops   : the 3 gradient colors (used for the background gradient + shapes).
 //   onDark  : a legible accent color on a DARK canvas (gradient_mesh).
-//   onLight : a legible (darker) accent color on a LIGHT canvas (gradient_geo).
+//   onLight : a legible (darker) accent color on a LIGHT canvas (gradient_geo /
+//             gradient_aurora).
 //
 // Mirrored on the frontend in linkf/src/lib/api.ts (GRADIENT_PRESETS).
 // ─────────────────────────────────────────────────────────────────────────────

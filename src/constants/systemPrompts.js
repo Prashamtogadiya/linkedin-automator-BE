@@ -542,6 +542,17 @@ const COLOR_THEMES = {
 - Look: light, airy gradient + geometric shapes — soft pastel corner wash, crisp white cards, sharp accent shapes at the edges.`,
   },
 
+  gradient_aurora: {
+    key: 'gradient_aurora',
+    name: 'Aurora Gradient',
+    resvgBackground: '#ffffff',
+    styleInstructions: `\
+- Background: a NEAR-WHITE canvas (#ffffff). Paint a SOFT PASTEL AURORA WASH — large, smoothly blended blobs of the three GRADIENT COLORS below at LOW opacity (0.10-0.22) so they read as a soft watercolor blend, NOT vivid blobs. Place ONE wash hugging the TOP band (behind the header, sweeping in from the top-right and top-left so the two colors MIX in the middle) and a SECOND smaller wash hugging the BOTTOM-right (behind the footer). The CENTER of the canvas stays clean near-white so all body text is crisp. NO geometric shapes, NO rings/triangles/dots, NO hard edges — this theme is pure soft gradient. Build each wash from a radial gradient that fades to fully transparent (stop-opacity 0 at the outer edge); do NOT use a heavy feGaussianBlur on big shapes (it is slow) — soft radial-gradient stops give the same blurred wash.
+- Card fills: #ffffff with 1px #eee9f3 border, rx=20. Light airy shadow via feDropShadow (dy=5, stdDeviation=14, flood-opacity 0.07). NO glows, NO frosted glass.
+- Accent: use the ACCENT color below (a darker shade of the gradient) for the hero number, key icons and the footer bar. Text: #1a1330 headings, #463a5e body, #7c7391 muted.
+- Look: premium soft pastel aurora — a light, airy multi-color gradient wash that hugs the top and bottom edges and blends colors, with crisp white cards floating over clean negative space. Calm, expensive, modern. Distinct from the dark Mesh and the shape-based Geo themes: this is a SOFT WASH only.`,
+  },
+
   sketch_notes: {
     key: 'sketch_notes',
     name: 'Sketch Notes',
@@ -576,7 +587,7 @@ function getSvgInfographicPrompt(themeKey = 'dark_tech', gradientPreset = 'indig
   // Gradient themes describe their look generically; inject the user's chosen
   // preset colors so the model draws the exact gradient requested.
   const gradientNote =
-    themeKey === 'gradient_mesh' || themeKey === 'gradient_geo'
+    themeKey === 'gradient_mesh' || themeKey === 'gradient_geo' || themeKey === 'gradient_aurora'
       ? (() => {
           const G = resolveGradient(gradientPreset);
           return `\n- GRADIENT COLORS for THIS render (use EXACTLY these three for the gradient/shapes): ${G.stops[0]}, ${G.stops[1]}, ${G.stops[2]}. ACCENT color (for the hero number, icons and footer): ${themeKey === 'gradient_mesh' ? G.onDark : G.onLight}.`

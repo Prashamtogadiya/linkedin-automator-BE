@@ -34,6 +34,7 @@ const PALETTES = {
   // Gradient themes — accent/accent2 are overridden per chosen preset at render.
   gradient_mesh:{ dark: true,  bg: '#0b0b14', bg2: '#12101e', accent: '#a855f7', accent2: '#ec4899' },
   gradient_geo: { dark: false, bg: '#ffffff', bg2: '#faf8ff', accent: '#6d28d9', accent2: '#ec4899' },
+  gradient_aurora:{ dark: false, bg: '#ffffff', bg2: '#faf7fd', accent: '#6d28d9', accent2: '#a855f7' },
   sketch_notes: { dark: false, bg: '#fdfcf7', bg2: '#f7f4ea', accent: '#2563eb', accent2: '#16a34a' },
 };
 
@@ -54,6 +55,7 @@ const THEME_STYLE = {
   grid_light:   { rx: 14, glow: false, multi: false, palette: ['#1a1a1a', '#525252', '#262626', '#404040'], border: '#e2e8f0', borderW: 1.2 },
   gradient_mesh:{ rx: 20, glow: true,  multi: false, palette: ['#a855f7'] },
   gradient_geo: { rx: 16, glow: false, multi: false, palette: ['#6d28d9'], border: '#ece8f5', borderW: 1.2 },
+  gradient_aurora:{ rx: 20, glow: false, multi: false, palette: ['#6d28d9'], border: '#eee9f3', borderW: 1.2 },
   sketch_notes: { rx: 14, glow: false, multi: true,  palette: ['#2563eb', '#16a34a', '#dc2626', '#d97706', '#7c3aed'] },
 };
 
@@ -200,13 +202,52 @@ function gradientGeoBg(W, H, G) {
   );
 }
 
+// gradient_aurora defs (ref-for-svg-2.pdf): soft pastel wash via a REAL
+// feGaussianBlur applied ONCE to the blob group (smoother color bleed, heavier
+// than the radial-gradient fake but offloaded to a render worker thread, so it
+// never blocks the request loop). Wide filter region so the large-stdDeviation
+// blur of edge-anchored blobs is never clipped.
+function gradientAuroraDefs(G) {
+  // userSpaceOnUse + explicit region: blobs sit partly off-canvas, and an
+  // objectBoundingBox region makes resvg compute a degenerate bbox and panic
+  // (geom.rs unwrap on None). A fixed user-space region avoids that entirely.
+  return (
+    `<filter id="gwblur" filterUnits="userSpaceOnUse" x="-700" y="-700" width="2600" height="2900" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="140"/></filter>` +
+    // White veil keeps the central content zones crisp over the wash.
+    `<radialGradient id="gwveil" cx="50%" cy="48%" r="56%"><stop offset="0" stop-color="#ffffff" stop-opacity="0.82"/><stop offset="0.55" stop-color="#ffffff" stop-opacity="0.4"/><stop offset="1" stop-color="#ffffff" stop-opacity="0"/></radialGradient>`
+  );
+}
+
+// gradient_aurora background: near-white canvas + a soft pastel aurora wash that
+// hugs the TOP band (two colors mixing across the top) and the BOTTOM-right
+// (behind the footer), with a white veil keeping the center crisp. Placed where
+// it frames the design — header + footer — not splashed over the content. The
+// flat discs are turned into the soft bleed by the group feGaussianBlur.
+function gradientAuroraBg(W, H, G) {
+  const blob = (cx, cy, r, c, o) => `<circle cx="${cx}" cy="${cy}" r="${r}" fill="${c}" opacity="${o}"/>`;
+  const wash =
+    // Top band — stops[0] (right) + stops[1] (left) blend across the header.
+    blob(W * 0.92, H * -0.04, 420, G.stops[0], 0.5) +
+    blob(W * 0.06, H * 0.02, 380, G.stops[1], 0.44) +
+    blob(W * 0.5, H * -0.08, 340, G.stops[2], 0.32) +
+    // Bottom-right — a smaller secondary wash behind the footer.
+    blob(W * 1.02, H * 0.98, 320, G.stops[2], 0.46) +
+    blob(W * 0.78, H * 1.05, 300, G.stops[0], 0.34);
+  return (
+    `<rect width="${W}" height="${H}" fill="#ffffff"/>` +
+    `<g filter="url(#gwblur)">${wash}</g>` +
+    `<rect width="${W}" height="${H}" fill="url(#gwveil)"/>`
+  );
+}
+
 function buildInfographicSvg(content, themeKey = 'dark_tech', gradientPreset = 'indigo') {
   const c = content || {};
   const sketch = themeKey === 'sketch_notes';
   const grid = themeKey === 'grid_light';
   const gradientMesh = themeKey === 'gradient_mesh';
   const gradientGeo = themeKey === 'gradient_geo';
-  const gradientTheme = gradientMesh || gradientGeo;
+  const gradientAurora = themeKey === 'gradient_aurora';
+  const gradientTheme = gradientMesh || gradientGeo || gradientAurora;
   const G = resolveGradient(gradientPreset);
 
   let p = palette(themeKey);
@@ -278,7 +319,7 @@ function buildInfographicSvg(content, themeKey = 'dark_tech', gradientPreset = '
     `<filter id="glow" x="-80%" y="-80%" width="260%" height="260%"><feGaussianBlur stdDeviation="9"/></filter>` +
     (sketch ? `<filter id="rough" x="-6%" y="-6%" width="112%" height="112%"><feTurbulence type="turbulence" baseFrequency="0.013" numOctaves="2" seed="7" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="3" xChannelSelector="R" yChannelSelector="G"/></filter>` : '') +
     (grid ? gridDefs(W, H) : '') +
-    (gradientTheme ? gradientDefs(G, gradientMesh) : '') +
+    (gradientAurora ? gradientAuroraDefs(G) : gradientTheme ? gradientDefs(G, gradientMesh) : '') +
     `</defs>`
   );
   out.push(`<rect width="${W}" height="${H}" fill="url(#bg)"/>`);
@@ -297,7 +338,7 @@ function buildInfographicSvg(content, themeKey = 'dark_tech', gradientPreset = '
     out.push(`<rect width="${W}" height="${H}" fill="url(#plus)" mask="url(#gmask)"/>`);
     out.push(`<rect width="${W}" height="${H}" fill="url(#gctr)"/>`);
   } else if (gradientTheme) {
-    out.push(gradientMesh ? gradientMeshBg(W, H, G) : gradientGeoBg(W, H, G));
+    out.push(gradientAurora ? gradientAuroraBg(W, H, G) : gradientMesh ? gradientMeshBg(W, H, G) : gradientGeoBg(W, H, G));
   } else {
     out.push(`<circle cx="${W - 90}" cy="180" r="230" fill="${p.accent}" opacity="0.06"/>`);
     out.push(`<circle cx="70" cy="${H - 320}" r="190" fill="${p.accent2}" opacity="0.06"/>`);
