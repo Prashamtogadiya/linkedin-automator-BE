@@ -188,56 +188,89 @@ function gradientGeoSlideBg(G) {
   );
 }
 
-// gradient_aurora slot = a TRUE MESH GRADIENT (the on-screen "Mesh Gradient"
-// theme). A real mesh gradient is a smooth, full-canvas blend of several color
-// control points — NOT edge blobs over a white center. We approximate it the way
-// a mesh gradient is built: place large flat-filled control discs (4 corners +
-// 2 edge mids + center) so every region of the canvas is owned by some color,
-// then unify the whole group under ONE heavy feGaussianBlur so the colors melt
-// into a seamless, band-free mesh. This blur is expensive, but the render runs
-// on a worker thread (renderPool), so the cost never blocks the request loop —
-// precision over speed, exactly as intended for this theme.
+// gradient_aurora slot = the on-screen "Mesh Gradient" theme. Soft pastel blobs
+// over a WHITE base. The PLACEMENT is selectable via meshLayout (see
+// MESH_LAYOUTS): corners / bloom / band / mesh — modelled on the reference deck.
+// Each blob is a radial gradient (opaque center → transparent edge) so it fades
+// on its own; the 'mesh' layout additionally melts blobs under one heavy blur.
+// A film-grain overlay adds texture, a dot block echoes the reference motif.
+const MESH_LAYOUTS = ['corners', 'bloom', 'band', 'mesh'];
+
 function gradientAuroraSlideDefs(G) {
-  // userSpaceOnUse + a FIXED user-space region (never objectBoundingBox): the
-  // control discs sit partly off-canvas, and an objectBoundingBox region makes
-  // resvg compute a degenerate bbox and panic (geom.rs unwrap on None). The wide
-  // region also gives the large-stdDeviation blur room to spread past the edges.
+  // soft blob = radial that fades to nothing by mid-radius (tight) so the blob
+  // stays LOCAL to its anchor instead of washing the whole canvas.
+  const soft = (id, c) =>
+    `<radialGradient id="${id}" cx="50%" cy="50%" r="50%"><stop offset="0" stop-color="${c}" stop-opacity="0.95"/><stop offset="0.32" stop-color="${c}" stop-opacity="0.5"/><stop offset="0.62" stop-color="${c}" stop-opacity="0.12"/><stop offset="0.85" stop-color="${c}" stop-opacity="0"/></radialGradient>`;
   return (
+    soft('gmb0', G.stops[0]) + soft('gmb1', G.stops[1]) + soft('gmb2', G.stops[2]) +
+    // film grain: coarse-ish fractal noise pulled into a black alpha channel so it
+    // stays VISIBLE after the slide is downscaled. Overlay rect opacity (see bg)
+    // tunes strength. resvg supports feTurbulence + feColorMatrix ('rough' path).
+    `<filter id="gmGrain" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB"><feTurbulence type="fractalNoise" baseFrequency="0.32" numOctaves="2" stitchTiles="stitch" result="t"/><feColorMatrix in="t" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0.9 0.9 0.9 0 0"/></filter>` +
+    // heavy blur used only by the 'mesh' (full-canvas) layout — userSpaceOnUse +
+    // a FIXED wide region (never objectBoundingBox, which makes resvg panic on a
+    // degenerate bbox) so the large-stdDeviation blur can spread past the edges.
     `<filter id="gmesh" filterUnits="userSpaceOnUse" x="${-SIZE * 0.4}" y="${-SIZE * 0.4}" width="${SIZE * 1.8}" height="${SIZE * 1.8}" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="84"/></filter>` +
-    // Left scrim protects the left-aligned text column + accent bar; a gentle top
-    // scrim protects the eyebrow/title band. Together with the flat pastelize
-    // veil (see bg) they keep dark text legible while the mesh still shows
-    // EVERYWHERE as a soft pastel field (strongest toward the lower-right).
-    `<linearGradient id="gmVeilL" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#ffffff" stop-opacity="0.72"/><stop offset="0.5" stop-color="#ffffff" stop-opacity="0.3"/><stop offset="1" stop-color="#ffffff" stop-opacity="0.08"/></linearGradient>` +
-    `<linearGradient id="gmVeilT" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity="0.55"/><stop offset="0.5" stop-color="#ffffff" stop-opacity="0.12"/><stop offset="1" stop-color="#ffffff" stop-opacity="0"/></linearGradient>`
+    // dot block — the small grid motif from the reference deck corners.
+    `<pattern id="gmDot" width="30" height="30" patternUnits="userSpaceOnUse"><circle cx="3" cy="3" r="3" fill="${G.onLight}" opacity="0.22"/></pattern>` +
+    // left scrim keeps the text column + accent bar crisp over any blob bleed.
+    `<linearGradient id="gmVeilL" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#ffffff" stop-opacity="0.85"/><stop offset="0.4" stop-color="#ffffff" stop-opacity="0.35"/><stop offset="1" stop-color="#ffffff" stop-opacity="0"/></linearGradient>`
   );
 }
 
-// gradient_aurora background = the full-canvas mesh. The 6 control discs and
-// their positions are FIXED (guaranteeing full coverage with no white gaps); per
-// slide we only ROTATE which gradient stop lands on each disc, so consecutive
-// slides read as distinct mesh blends without ever leaving a region uncovered.
-// A flat white veil pastelizes the whole field (dark text stays legible) and the
-// directional scrims keep the text column/title band crisp.
-function gradientAuroraSlideBg(G, index, total) {
-  const disc = (fx, fy, r, c, o) =>
-    `<circle cx="${(SIZE * fx).toFixed(1)}" cy="${(SIZE * fy).toFixed(1)}" r="${r}" fill="${c}" opacity="${o}"/>`;
-  const rot = index % 3; // rotate the stop->disc assignment per slide
-  const c0 = G.stops[rot % 3];
-  const c1 = G.stops[(rot + 1) % 3];
-  const c2 = G.stops[(rot + 2) % 3];
-  const mesh =
-    disc(0.04, 0.02, 560, c0, 0.92) + // top-left
-    disc(1.0, 0.04, 560, c2, 0.92) +  // top-right
-    disc(0.98, 0.52, 520, c1, 0.82) + // mid-right
-    disc(0.9, 1.0, 560, c0, 0.86) +   // bottom-right
-    disc(0.04, 1.0, 560, c1, 0.86) +  // bottom-left
-    disc(0.5, 0.46, 540, c2, 0.7);    // center bind
+// gradient_aurora background. layout selects the blob PLACEMENT; per slide we
+// ROTATE which gradient stop lands on each blob so consecutive slides read
+// distinct. Grain overlay adds texture; left scrim protects the text column.
+function gradientAuroraSlideBg(G, index, total, layout = 'corners') {
+  const blob = (fx, fy, r, id, o) =>
+    `<circle cx="${(SIZE * fx).toFixed(1)}" cy="${(SIZE * fy).toFixed(1)}" r="${r}" fill="url(#${id})" opacity="${o}"/>`;
+  const rot = index % 3; // rotate the stop->blob assignment per slide
+  const id0 = `gmb${rot % 3}`;
+  const id1 = `gmb${(rot + 1) % 3}`;
+  const id2 = `gmb${(rot + 2) % 3}`;
+  // a 6x6 dot block tucked into the lower-left corner (reference motif).
+  const dotBlock = `<rect x="${PAD}" y="${SIZE - PAD - 180}" width="180" height="180" fill="url(#gmDot)"/>`;
+
+  let field;
+  if (layout === 'mesh') {
+    // full-canvas pastel mesh: 6 large discs melted under one blur, then
+    // pastelized — the ONLY layout that intentionally covers the whole page.
+    const disc = (fx, fy, r, id, o) =>
+      `<circle cx="${(SIZE * fx).toFixed(1)}" cy="${(SIZE * fy).toFixed(1)}" r="${r}" fill="url(#${id})" opacity="${o}"/>`;
+    const mesh =
+      disc(0.04, 0.02, 600, id0, 0.95) + disc(1.0, 0.04, 600, id2, 0.95) +
+      disc(0.98, 0.52, 560, id1, 0.9) + disc(0.9, 1.0, 600, id0, 0.9) +
+      disc(0.04, 1.0, 600, id1, 0.9) + disc(0.5, 0.46, 580, id2, 0.8);
+    field = `<g filter="url(#gmesh)">${mesh}</g>`;
+  } else if (layout === 'bloom') {
+    // single soft bloom anchored at the bottom-left corner; rest stays white.
+    field =
+      blob(-0.02, 1.02, 620, id0, 0.95) +
+      blob(0.16, 0.9, 420, id1, 0.7) +
+      blob(0.0, 0.66, 360, id2, 0.4) + dotBlock;
+  } else if (layout === 'band') {
+    // colored band along the TOP edge (anchored just above it), fading down.
+    field =
+      blob(0.08, -0.04, 400, id0, 0.9) +
+      blob(0.5, -0.06, 440, id1, 0.85) +
+      blob(0.95, -0.02, 420, id2, 0.9) + dotBlock;
+  } else {
+    // 'corners' (default): contained blobs hugging each corner + right edge so
+    // the center of the canvas stays white.
+    field =
+      blob(0.0, 0.0, 380, id0, 0.92) +   // top-left
+      blob(1.0, 0.0, 380, id2, 0.92) +   // top-right
+      blob(1.02, 0.5, 340, id1, 0.82) +  // mid-right
+      blob(0.94, 1.02, 380, id0, 0.88) + // bottom-right
+      blob(0.0, 1.0, 380, id1, 0.88) +   // bottom-left
+      dotBlock;
+  }
+
   return (
     `<rect width="${SIZE}" height="${SIZE}" fill="#ffffff"/>` +
-    `<g filter="url(#gmesh)">${mesh}</g>` +
-    `<rect width="${SIZE}" height="${SIZE}" fill="#ffffff" opacity="0.4"/>` + // global pastelize
-    `<rect width="${SIZE}" height="${SIZE}" fill="url(#gmVeilT)"/>` +
+    field +
+    (layout === 'mesh' ? `<rect width="${SIZE}" height="${SIZE}" fill="#ffffff" opacity="0.4"/>` : '') +
+    `<rect width="${SIZE}" height="${SIZE}" fill="#000000" filter="url(#gmGrain)" opacity="0.3"/>` + // film grain
     `<rect width="${SIZE}" height="${SIZE}" fill="url(#gmVeilL)"/>` +
     `<rect x="0" y="0" width="14" height="${SIZE}" fill="${G.onLight}"/>`
   );
@@ -560,7 +593,8 @@ function renderCta(p, st, sketch, { title, body, icon, brandHandle, brandHandleT
  * @param {{colorTheme?:string, brandHandle?:string|null, index:number, total:number}} opts
  * @returns {string} raw SVG
  */
-function buildCarouselSlideSvg(slide, { colorTheme = 'dark_tech', brandHandle = null, brandHandleType = 'account', index = 0, total = 1, gradientPreset = 'indigo' } = {}) {
+function buildCarouselSlideSvg(slide, { colorTheme = 'dark_tech', brandHandle = null, brandHandleType = 'account', index = 0, total = 1, gradientPreset = 'indigo', meshLayout = 'corners' } = {}) {
+  const layout = MESH_LAYOUTS.includes(meshLayout) ? meshLayout : 'corners';
   const sketch = colorTheme === 'sketch_notes';
   const grid = colorTheme === 'grid_light';
   const gradientMesh = colorTheme === 'gradient_mesh';
@@ -588,7 +622,7 @@ function buildCarouselSlideSvg(slide, { colorTheme = 'dark_tech', brandHandle = 
     : '';
 
   const gradBg = gradientTheme
-    ? (gradientAurora ? gradientAuroraSlideBg(G, index, total) : gradientMesh ? gradientMeshSlideBg(G) : gradientGeoSlideBg(G))
+    ? (gradientAurora ? gradientAuroraSlideBg(G, index, total, layout) : gradientMesh ? gradientMeshSlideBg(G) : gradientGeoSlideBg(G))
     : null;
   const gradDefs = gradientTheme
     ? (gradientAurora ? gradientAuroraSlideDefs(G) : gradientSlideDefs(G, gradientMesh))
@@ -605,4 +639,4 @@ function buildCarouselSlideSvg(slide, { colorTheme = 'dark_tech', brandHandle = 
   );
 }
 
-module.exports = { buildCarouselSlideSvg, CAROUSEL_SLIDE_PALETTES: PALETTES };
+module.exports = { buildCarouselSlideSvg, CAROUSEL_SLIDE_PALETTES: PALETTES, MESH_LAYOUTS };

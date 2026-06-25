@@ -28,6 +28,7 @@ const AutopilotSchema = new Schema(
     generateImage: { type: Boolean, default: false },
     colorTheme: { type: String, default: 'dark_tech' },
     gradientPreset: { type: String, default: 'indigo' },
+    meshLayout: { type: String, default: 'corners' },
     brandHandle: { type: String, default: null },
 
     // Output format. 'text' → a normal text post (optionally with a cover image).

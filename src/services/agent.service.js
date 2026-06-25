@@ -1051,6 +1051,7 @@ class AgentService {
       provider,
       colorTheme = 'dark_tech',
       gradientPreset = 'indigo',
+      meshLayout = 'corners',
       brandHandle = null,
       brandHandleType = 'account',
       source = 'manual',
@@ -1184,7 +1185,7 @@ class AgentService {
               bullets: Array.isArray(sp.bullets) ? sp.bullets : [],
               stat: sp.stat || null,
             },
-            { colorTheme, gradientPreset, brandHandle, brandHandleType, index: i, total: slides.length }
+            { colorTheme, gradientPreset, meshLayout, brandHandle, brandHandleType, index: i, total: slides.length }
           );
           // Render the 1080² SVG at 2x for crisp, retina-quality slide images
           // (on a worker thread so it doesn't block the event loop).
@@ -1212,6 +1213,7 @@ class AgentService {
       brief,
       colorTheme,
       gradientPreset,
+      meshLayout,
       brandHandle: brandHandle || null,
       content: applyLinkedInFormatting(captionWithTags),
       hashtags,
@@ -1290,6 +1292,7 @@ class AgentService {
           {
             colorTheme: post.colorTheme,
             gradientPreset: post.gradientPreset,
+            meshLayout: post.meshLayout,
             brandHandle: post.brandHandle,
             brandHandleType: post.brandHandleType,
             index: i,

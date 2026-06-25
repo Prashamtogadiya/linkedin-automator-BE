@@ -92,6 +92,8 @@ const PostSchema = new Schema(
     colorTheme: { type: String, default: 'dark_tech' },
     // Chosen gradient preset (only meaningful for the gradient_mesh/gradient_geo themes).
     gradientPreset: { type: String, default: 'indigo' },
+    // Blob placement for the gradient_aurora (Mesh Gradient) theme: corners/bloom/band/mesh.
+    meshLayout: { type: String, default: 'corners' },
     brandHandle: { type: String, default: null },
     linkedinImageUrn: { type: String, default: null },
 
