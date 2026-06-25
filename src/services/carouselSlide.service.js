@@ -189,32 +189,50 @@ function gradientGeoSlideBg(G) {
 }
 
 // gradient_aurora slot = the on-screen "Mesh Gradient" theme. Soft pastel blobs
-// over a WHITE base. The PLACEMENT is selectable via meshLayout (see
+// over a cream base. The PLACEMENT is selectable via meshLayout (see
 // MESH_LAYOUTS): corners / bloom / band / mesh — modelled on the reference deck.
 // Each blob is a radial gradient (opaque center → transparent edge) so it fades
 // on its own; the 'mesh' layout additionally melts blobs under one heavy blur.
-// A film-grain overlay adds texture, a dot block echoes the reference motif.
+// A NEUTRAL film grain (light+dark speckle, so it textures without greying the
+// page) adds noise; a dot block/column echoes the reference motif.
 const MESH_LAYOUTS = ['corners', 'bloom', 'band', 'mesh'];
+
+// === Mesh Gradient tunables — to retune, tell me the NAME and new value
+// (e.g. "set aurora.grain to 0.4"). All live here so numbers are easy to quote.
+const AURORA = {
+  base: '#fbfaf6',   // [base]      page color behind the gradient (cream, not pure white)
+  grain: 0.18,       // [grain]     film-grain strength 0..1
+  grainFreq: 0.65,   // [grainFreq] grain coarseness — higher = finer speckle
+  veil: 0.85,        // [veil]      left text-column scrim strength 0..1
+  dot: 0.08,         // [dot]       reference dot-pattern opacity 0..1
+  blobR: 550,        // [blobR]     default blob radius (px, canvas is 1080)
+};
 
 function gradientAuroraSlideDefs(G) {
   // soft blob = radial that fades to nothing by mid-radius (tight) so the blob
   // stays LOCAL to its anchor instead of washing the whole canvas.
   const soft = (id, c) =>
     `<radialGradient id="${id}" cx="50%" cy="50%" r="50%"><stop offset="0" stop-color="${c}" stop-opacity="0.95"/><stop offset="0.32" stop-color="${c}" stop-opacity="0.5"/><stop offset="0.62" stop-color="${c}" stop-opacity="0.12"/><stop offset="0.85" stop-color="${c}" stop-opacity="0"/></radialGradient>`;
+  // film grain: fractal noise pulled into an alpha channel. We emit TWO copies
+  // with different seeds — a dark (black) and a light (white) speckle — so the
+  // overlay lightens AND darkens, keeping the page neutral (no grey cast) even
+  // at high strength. resvg supports feTurbulence + feColorMatrix ('rough' path).
+  // alpha = clamp(4*R - 2): uses ONE noise channel and thresholds it so only the
+  // peaks show → SPARSE speckle (not a solid wash). Without this the alpha is
+  // near-1 everywhere and the overlay just greys the page.
+  const grain = (id, seed) =>
+    `<filter id="${id}" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB"><feTurbulence type="fractalNoise" baseFrequency="${AURORA.grainFreq}" numOctaves="2" stitchTiles="stitch" seed="${seed}" result="t"/><feColorMatrix in="t" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  4 0 0 0 -2"/></filter>`;
   return (
     soft('gmb0', G.stops[0]) + soft('gmb1', G.stops[1]) + soft('gmb2', G.stops[2]) +
-    // film grain: coarse-ish fractal noise pulled into a black alpha channel so it
-    // stays VISIBLE after the slide is downscaled. Overlay rect opacity (see bg)
-    // tunes strength. resvg supports feTurbulence + feColorMatrix ('rough' path).
-    `<filter id="gmGrain" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB"><feTurbulence type="fractalNoise" baseFrequency="0.32" numOctaves="2" stitchTiles="stitch" result="t"/><feColorMatrix in="t" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0.9 0.9 0.9 0 0"/></filter>` +
+    grain('gmGrainD', 7) + grain('gmGrainL', 31) +
     // heavy blur used only by the 'mesh' (full-canvas) layout — userSpaceOnUse +
     // a FIXED wide region (never objectBoundingBox, which makes resvg panic on a
     // degenerate bbox) so the large-stdDeviation blur can spread past the edges.
     `<filter id="gmesh" filterUnits="userSpaceOnUse" x="${-SIZE * 0.4}" y="${-SIZE * 0.4}" width="${SIZE * 1.8}" height="${SIZE * 1.8}" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="84"/></filter>` +
-    // dot block — the small grid motif from the reference deck corners.
-    `<pattern id="gmDot" width="30" height="30" patternUnits="userSpaceOnUse"><circle cx="3" cy="3" r="3" fill="${G.onLight}" opacity="0.22"/></pattern>` +
+    // dot grid motif from the reference deck.
+    `<pattern id="gmDot" width="30" height="30" patternUnits="userSpaceOnUse"><circle cx="3" cy="3" r="3" fill="${G.onLight}" opacity="${AURORA.dot}"/></pattern>` +
     // left scrim keeps the text column + accent bar crisp over any blob bleed.
-    `<linearGradient id="gmVeilL" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#ffffff" stop-opacity="0.85"/><stop offset="0.4" stop-color="#ffffff" stop-opacity="0.35"/><stop offset="1" stop-color="#ffffff" stop-opacity="0"/></linearGradient>`
+    `<linearGradient id="gmVeilL" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="${AURORA.base}" stop-opacity="${AURORA.veil}"/><stop offset="0.4" stop-color="${AURORA.base}" stop-opacity="${(AURORA.veil * 0.4).toFixed(2)}"/><stop offset="1" stop-color="${AURORA.base}" stop-opacity="0"/></linearGradient>`
   );
 }
 
@@ -228,8 +246,11 @@ function gradientAuroraSlideBg(G, index, total, layout = 'corners') {
   const id0 = `gmb${rot % 3}`;
   const id1 = `gmb${(rot + 1) % 3}`;
   const id2 = `gmb${(rot + 2) % 3}`;
-  // a 6x6 dot block tucked into the lower-left corner (reference motif).
+  const R = AURORA.blobR;
+  const isCover = index === 0;
+  // dot block (lower-left corner) + dot column (mid-left) — reference motifs.
   const dotBlock = `<rect x="${PAD}" y="${SIZE - PAD - 180}" width="180" height="180" fill="url(#gmDot)"/>`;
+  const dotCol = `<rect x="${PAD}" y="${(SIZE * 0.46).toFixed(0)}" width="120" height="${(SIZE * 0.34).toFixed(0)}" fill="url(#gmDot)"/>`;
 
   let field;
   if (layout === 'mesh') {
@@ -243,34 +264,43 @@ function gradientAuroraSlideBg(G, index, total, layout = 'corners') {
       disc(0.04, 1.0, 600, id1, 0.9) + disc(0.5, 0.46, 580, id2, 0.8);
     field = `<g filter="url(#gmesh)">${mesh}</g>`;
   } else if (layout === 'bloom') {
-    // single soft bloom anchored at the bottom-left corner; rest stays white.
-    field =
-      blob(-0.02, 1.02, 620, id0, 0.95) +
-      blob(0.16, 0.9, 420, id1, 0.7) +
-      blob(0.0, 0.66, 360, id2, 0.4) + dotBlock;
+    // DECK-ACCURATE (mirrors ref-for-svg-2.pdf page by page):
+    //  • cover (slide 1) → warm bloom in the BOTTOM-RIGHT corner (pg00).
+    //  • every other slide → pastel band along the TOP + a left dot column (pg01+).
+    field = isCover
+      ? blob(0.82, 1.04, R + 280, id0, 0.95) +  // bottom-right bloom core
+        blob(1.04, 0.78, R + 80, id1, 0.6) +     // up the right edge
+        blob(0.58, 1.06, R, id2, 0.4) +          // spread toward bottom-center
+        dotBlock
+      : blob(0.08, -0.04, R + 20, id0, 0.9) +    // top-left
+        blob(0.5, -0.06, R + 60, id1, 0.85) +    // top-center
+        blob(0.95, -0.02, R + 40, id2, 0.9) +    // top-right
+        dotCol;
   } else if (layout === 'band') {
     // colored band along the TOP edge (anchored just above it), fading down.
     field =
-      blob(0.08, -0.04, 400, id0, 0.9) +
-      blob(0.5, -0.06, 440, id1, 0.85) +
-      blob(0.95, -0.02, 420, id2, 0.9) + dotBlock;
+      blob(0.08, -0.04, R + 20, id0, 0.9) +
+      blob(0.5, -0.06, R + 60, id1, 0.85) +
+      blob(0.95, -0.02, R + 40, id2, 0.9) + dotBlock;
   } else {
     // 'corners' (default): contained blobs hugging each corner + right edge so
-    // the center of the canvas stays white.
+    // the center of the canvas stays clear.
     field =
-      blob(0.0, 0.0, 380, id0, 0.92) +   // top-left
-      blob(1.0, 0.0, 380, id2, 0.92) +   // top-right
-      blob(1.02, 0.5, 340, id1, 0.82) +  // mid-right
-      blob(0.94, 1.02, 380, id0, 0.88) + // bottom-right
-      blob(0.0, 1.0, 380, id1, 0.88) +   // bottom-left
+      blob(0.0, 0.0, R, id0, 0.92) +     // top-left
+      blob(1.0, 0.0, R, id2, 0.92) +     // top-right
+      blob(1.02, 0.5, R - 40, id1, 0.82) + // mid-right
+      blob(0.94, 1.02, R, id0, 0.88) +   // bottom-right
+      blob(0.0, 1.0, R, id1, 0.88) +     // bottom-left
       dotBlock;
   }
 
   return (
-    `<rect width="${SIZE}" height="${SIZE}" fill="#ffffff"/>` +
+    `<rect width="${SIZE}" height="${SIZE}" fill="${AURORA.base}"/>` +
     field +
-    (layout === 'mesh' ? `<rect width="${SIZE}" height="${SIZE}" fill="#ffffff" opacity="0.4"/>` : '') +
-    `<rect width="${SIZE}" height="${SIZE}" fill="#000000" filter="url(#gmGrain)" opacity="0.3"/>` + // film grain
+    (layout === 'mesh' ? `<rect width="${SIZE}" height="${SIZE}" fill="${AURORA.base}" opacity="0.4"/>` : '') +
+    // neutral film grain: dark + light speckle (see gradientAuroraSlideDefs).
+    `<rect width="${SIZE}" height="${SIZE}" fill="#000000" filter="url(#gmGrainD)" opacity="${AURORA.grain.toFixed(3)}"/>` +
+    `<rect width="${SIZE}" height="${SIZE}" fill="#ffffff" filter="url(#gmGrainL)" opacity="${(AURORA.grain * 0.9).toFixed(3)}"/>` +
     `<rect width="${SIZE}" height="${SIZE}" fill="url(#gmVeilL)"/>` +
     `<rect x="0" y="0" width="14" height="${SIZE}" fill="${G.onLight}"/>`
   );
