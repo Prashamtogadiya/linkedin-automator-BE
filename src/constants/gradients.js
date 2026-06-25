@@ -1,7 +1,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// GRADIENT PRESETS — user-selectable color sets for the gradient_mesh (dark,
-// glowing blobs), gradient_geo (light, geometric shapes) and gradient_aurora
-// (light, soft pastel wash) themes.
+// GRADIENT PRESETS — user-selectable color sets for the gradient_mesh ("Glow
+// Gradient": dark, glowing blobs), gradient_geo (light, geometric shapes) and
+// gradient_aurora ("Mesh Gradient": light, full-canvas pastel mesh) themes.
 //
 //   stops   : the 3 gradient colors (used for the background gradient + shapes).
 //   onDark  : a legible accent color on a DARK canvas (gradient_mesh).

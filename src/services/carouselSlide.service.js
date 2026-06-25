@@ -127,12 +127,13 @@ function gridSlideDefs() {
   );
 }
 
-// gradient_mesh / gradient_geo square-slide background pieces, keyed to a preset.
+// gradient_mesh (the "Glow Gradient" theme — dark glowing blobs) / gradient_geo
+// square-slide background pieces, keyed to a preset.
 //
-// PERF: the mesh aurora used a big feGaussianBlur on large circles — that single
-// filter cost ~10s per slide at 2160px (blur is O(radius·area·scale)). We get the
-// SAME soft glow with radial-gradient "soft circles" (opaque center → transparent
-// edge), which need no blur filter → ~20-30x faster, visually identical.
+// PERF: this dark glow used to use a big feGaussianBlur on large circles — that
+// single filter cost ~10s per slide at 2160px (blur is O(radius·area·scale)). We
+// get the SAME soft glow with radial-gradient "soft circles" (opaque center →
+// transparent edge), which need no blur filter → ~20-30x faster, identical look.
 function gradientSlideDefs(G, mesh) {
   if (!mesh) {
     return `<radialGradient id="gradR" cx="82%" cy="8%" r="95%"><stop offset="0" stop-color="${G.stops[0]}"/><stop offset="0.45" stop-color="${G.stops[1]}"/><stop offset="0.82" stop-color="${G.stops[2]}" stop-opacity="0.35"/><stop offset="1" stop-color="${G.stops[2]}" stop-opacity="0"/></radialGradient>`;
@@ -150,8 +151,8 @@ function gradientSlideDefs(G, mesh) {
   );
 }
 
-// Premium dark mesh: a near-black base with a vivid aurora clustered to the TOP
-// and RIGHT (away from the left-aligned text column), then directional scrims so
+// "Glow Gradient" (key gradient_mesh): a near-black base with a vivid glow
+// clustered to the TOP and RIGHT (away from the left-aligned text column), then directional scrims so
 // the text always sits on near-black and stays crisp. Glows are radial-gradient
 // circles (no blur filter) — their radius covers the spread the blur used to add.
 function gradientMeshSlideBg(G) {
@@ -187,62 +188,59 @@ function gradientGeoSlideBg(G) {
   );
 }
 
-// gradient_aurora square-slide defs (ref-for-svg-2.pdf): soft pastel wash + a
-// directional white scrim that keeps the text column crisp.
-//
-// The wash uses a REAL feGaussianBlur (heavier than a radial-gradient fake, but
-// gives a truer watercolor bleed). The blur is applied ONCE to the whole blob
-// group (not per-circle) so the colors composite and BLEED into each other
-// before the single blur pass — cheaper and a smoother color mix. The render
-// runs on a worker thread (renderPool), so the extra cost never blocks the
-// request/scheduler loop. A wide filter region (-60%/220%) is required so the
-// large-stdDeviation blur of edge-anchored blobs is never clipped.
+// gradient_aurora slot = a TRUE MESH GRADIENT (the on-screen "Mesh Gradient"
+// theme). A real mesh gradient is a smooth, full-canvas blend of several color
+// control points — NOT edge blobs over a white center. We approximate it the way
+// a mesh gradient is built: place large flat-filled control discs (4 corners +
+// 2 edge mids + center) so every region of the canvas is owned by some color,
+// then unify the whole group under ONE heavy feGaussianBlur so the colors melt
+// into a seamless, band-free mesh. This blur is expensive, but the render runs
+// on a worker thread (renderPool), so the cost never blocks the request loop —
+// precision over speed, exactly as intended for this theme.
 function gradientAuroraSlideDefs(G) {
-  // userSpaceOnUse + explicit region: blobs sit partly off-canvas, and an
-  // objectBoundingBox region makes resvg compute a degenerate bbox and panic
-  // (geom.rs unwrap on None). A fixed user-space region avoids that entirely.
+  // userSpaceOnUse + a FIXED user-space region (never objectBoundingBox): the
+  // control discs sit partly off-canvas, and an objectBoundingBox region makes
+  // resvg compute a degenerate bbox and panic (geom.rs unwrap on None). The wide
+  // region also gives the large-stdDeviation blur room to spread past the edges.
   return (
-    `<filter id="gwblur" filterUnits="userSpaceOnUse" x="${-SIZE / 2}" y="${-SIZE / 2}" width="${SIZE * 2}" height="${SIZE * 2}" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="120"/></filter>` +
-    // White scrims sweep from the top and from the bottom; only the one opposite
-    // the wash anchor is painted per slide, keeping that slide's text on white.
-    `<linearGradient id="gwTop" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity="0.9"/><stop offset="0.5" stop-color="#ffffff" stop-opacity="0.35"/><stop offset="1" stop-color="#ffffff" stop-opacity="0"/></linearGradient>` +
-    `<linearGradient id="gwBot" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#ffffff" stop-opacity="0.92"/><stop offset="0.5" stop-color="#ffffff" stop-opacity="0.38"/><stop offset="1" stop-color="#ffffff" stop-opacity="0"/></linearGradient>`
+    `<filter id="gmesh" filterUnits="userSpaceOnUse" x="${-SIZE * 0.4}" y="${-SIZE * 0.4}" width="${SIZE * 1.8}" height="${SIZE * 1.8}" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="84"/></filter>` +
+    // Left scrim protects the left-aligned text column + accent bar; a gentle top
+    // scrim protects the eyebrow/title band. Together with the flat pastelize
+    // veil (see bg) they keep dark text legible while the mesh still shows
+    // EVERYWHERE as a soft pastel field (strongest toward the lower-right).
+    `<linearGradient id="gmVeilL" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#ffffff" stop-opacity="0.72"/><stop offset="0.5" stop-color="#ffffff" stop-opacity="0.3"/><stop offset="1" stop-color="#ffffff" stop-opacity="0.08"/></linearGradient>` +
+    `<linearGradient id="gmVeilT" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity="0.55"/><stop offset="0.5" stop-color="#ffffff" stop-opacity="0.12"/><stop offset="1" stop-color="#ffffff" stop-opacity="0"/></linearGradient>`
   );
 }
 
-// gradient_aurora background, varied PER SLIDE so the deck reads as designed:
-//   • cover (index 0)            → wash anchored at the BOTTOM (sweeps up)
-//   • every 3rd content slide    → two-color MIXTURE across the top corners
-//   • other content slides       → wash anchored at the TOP
-// A white scrim opposite the wash keeps each slide's text column crisp. Blobs
-// are flat-filled discs; the group-level feGaussianBlur turns them into the soft
-// pastel bleed. Radii are kept modest because the blur spreads them out.
+// gradient_aurora background = the full-canvas mesh. The 6 control discs and
+// their positions are FIXED (guaranteeing full coverage with no white gaps); per
+// slide we only ROTATE which gradient stop lands on each disc, so consecutive
+// slides read as distinct mesh blends without ever leaving a region uncovered.
+// A flat white veil pastelizes the whole field (dark text stays legible) and the
+// directional scrims keep the text column/title band crisp.
 function gradientAuroraSlideBg(G, index, total) {
-  const blob = (cx, cy, r, c, o) => `<circle cx="${cx}" cy="${cy}" r="${r}" fill="${c}" opacity="${o}"/>`;
-  const out = [`<rect width="${SIZE}" height="${SIZE}" fill="#ffffff"/>`];
-  const isCover = index === 0;
-  const mix = !isCover && index % 3 === 2; // some pages = mixture of colors
-  let blobs;
-  if (isCover) {
-    blobs =
-      blob(SIZE * 0.28, SIZE * 1.05, 360, G.stops[0], 0.5) +
-      blob(SIZE * 0.74, SIZE * 1.02, 330, G.stops[1], 0.46) +
-      blob(SIZE * 1.04, SIZE * 0.82, 300, G.stops[2], 0.4);
-  } else if (mix) {
-    blobs =
-      blob(SIZE * 0.02, SIZE * -0.05, 330, G.stops[0], 0.48) +
-      blob(SIZE * 0.5, SIZE * -0.1, 320, G.stops[1], 0.4) +
-      blob(SIZE * 1.03, SIZE * 0.0, 350, G.stops[2], 0.5);
-  } else {
-    blobs =
-      blob(SIZE * 0.78, SIZE * -0.05, 350, G.stops[0], 0.5) +
-      blob(SIZE * 1.04, SIZE * 0.18, 320, G.stops[1], 0.42) +
-      blob(SIZE * 0.48, SIZE * -0.12, 300, G.stops[2], 0.34);
-  }
-  out.push(`<g filter="url(#gwblur)">${blobs}</g>`);
-  out.push(`<rect width="${SIZE}" height="${SIZE}" fill="url(#${isCover ? 'gwTop' : 'gwBot'})"/>`);
-  out.push(`<rect x="0" y="0" width="14" height="${SIZE}" fill="${G.onLight}"/>`);
-  return out.join('');
+  const disc = (fx, fy, r, c, o) =>
+    `<circle cx="${(SIZE * fx).toFixed(1)}" cy="${(SIZE * fy).toFixed(1)}" r="${r}" fill="${c}" opacity="${o}"/>`;
+  const rot = index % 3; // rotate the stop->disc assignment per slide
+  const c0 = G.stops[rot % 3];
+  const c1 = G.stops[(rot + 1) % 3];
+  const c2 = G.stops[(rot + 2) % 3];
+  const mesh =
+    disc(0.04, 0.02, 560, c0, 0.92) + // top-left
+    disc(1.0, 0.04, 560, c2, 0.92) +  // top-right
+    disc(0.98, 0.52, 520, c1, 0.82) + // mid-right
+    disc(0.9, 1.0, 560, c0, 0.86) +   // bottom-right
+    disc(0.04, 1.0, 560, c1, 0.86) +  // bottom-left
+    disc(0.5, 0.46, 540, c2, 0.7);    // center bind
+  return (
+    `<rect width="${SIZE}" height="${SIZE}" fill="#ffffff"/>` +
+    `<g filter="url(#gmesh)">${mesh}</g>` +
+    `<rect width="${SIZE}" height="${SIZE}" fill="#ffffff" opacity="0.4"/>` + // global pastelize
+    `<rect width="${SIZE}" height="${SIZE}" fill="url(#gmVeilT)"/>` +
+    `<rect width="${SIZE}" height="${SIZE}" fill="url(#gmVeilL)"/>` +
+    `<rect x="0" y="0" width="14" height="${SIZE}" fill="${G.onLight}"/>`
+  );
 }
 
 function defs(p, sketch, grid, extraDefs = '') {

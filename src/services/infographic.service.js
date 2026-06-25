@@ -167,9 +167,9 @@ function gradientDefs(G, mesh) {
   );
 }
 
-// gradient_mesh background: near-black canvas + vivid corner auroras (radial-glow
-// circles) + a dot texture, then a soft radial CENTER scrim that grounds the hero
-// text/cards. The circle radii cover the spread the old blur used to add.
+// gradient_mesh ("Glow Gradient" theme) background: near-black canvas + vivid
+// corner glows (radial-glow circles) + a dot texture, then a soft radial CENTER
+// scrim that grounds the hero text/cards. Radii cover the old blur's spread.
 function gradientMeshBg(W, H, G) {
   const blob = (cx, cy, r, id, o) => `<circle cx="${cx}" cy="${cy}" r="${r}" fill="url(#${id})" opacity="${o}"/>`;
   return (
@@ -202,41 +202,46 @@ function gradientGeoBg(W, H, G) {
   );
 }
 
-// gradient_aurora defs (ref-for-svg-2.pdf): soft pastel wash via a REAL
-// feGaussianBlur applied ONCE to the blob group (smoother color bleed, heavier
-// than the radial-gradient fake but offloaded to a render worker thread, so it
-// never blocks the request loop). Wide filter region so the large-stdDeviation
-// blur of edge-anchored blobs is never clipped.
+// gradient_aurora slot = a TRUE MESH GRADIENT (the on-screen "Mesh Gradient"
+// theme). A real mesh gradient is a smooth, full-canvas blend of several color
+// control points. Place large flat-filled control discs (4 corners + 2 edge mids
+// + center) so every region of the canvas is owned by some color, then unify the
+// whole group under ONE heavy feGaussianBlur so the colors melt into a seamless,
+// band-free mesh. The blur is expensive but runs on a render worker thread, so
+// it never blocks the request loop — precision over speed for this theme.
 function gradientAuroraDefs(G) {
-  // userSpaceOnUse + explicit region: blobs sit partly off-canvas, and an
-  // objectBoundingBox region makes resvg compute a degenerate bbox and panic
-  // (geom.rs unwrap on None). A fixed user-space region avoids that entirely.
+  // userSpaceOnUse + a FIXED user-space region (never objectBoundingBox): the
+  // control discs sit partly off-canvas, and an objectBoundingBox region makes
+  // resvg compute a degenerate bbox and panic (geom.rs unwrap on None). The wide
+  // region also gives the large-stdDeviation blur room to spread past the edges.
   return (
-    `<filter id="gwblur" filterUnits="userSpaceOnUse" x="-700" y="-700" width="2600" height="2900" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="140"/></filter>` +
-    // White veil keeps the central content zones crisp over the wash.
-    `<radialGradient id="gwveil" cx="50%" cy="48%" r="56%"><stop offset="0" stop-color="#ffffff" stop-opacity="0.82"/><stop offset="0.55" stop-color="#ffffff" stop-opacity="0.4"/><stop offset="1" stop-color="#ffffff" stop-opacity="0"/></radialGradient>`
+    `<filter id="gmesh" filterUnits="userSpaceOnUse" x="-700" y="-700" width="2700" height="2900" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="100"/></filter>` +
+    // White veil pastelizes the whole field + keeps the central content zones
+    // (text + cards) crisp; the mesh still shows as a soft pastel field at the
+    // edges and corners.
+    `<radialGradient id="gmveil" cx="50%" cy="48%" r="60%"><stop offset="0" stop-color="#ffffff" stop-opacity="0.86"/><stop offset="0.5" stop-color="#ffffff" stop-opacity="0.5"/><stop offset="1" stop-color="#ffffff" stop-opacity="0.14"/></radialGradient>`
   );
 }
 
-// gradient_aurora background: near-white canvas + a soft pastel aurora wash that
-// hugs the TOP band (two colors mixing across the top) and the BOTTOM-right
-// (behind the footer), with a white veil keeping the center crisp. Placed where
-// it frames the design — header + footer — not splashed over the content. The
-// flat discs are turned into the soft bleed by the group feGaussianBlur.
+// gradient_aurora background = the full-canvas mesh. 6 fixed control discs cover
+// every region (no white gaps); the group feGaussianBlur melts them into a
+// seamless blend. A flat white veil pastelizes the field and a radial center
+// veil keeps the central text/cards crisp while the mesh frames the edges.
 function gradientAuroraBg(W, H, G) {
-  const blob = (cx, cy, r, c, o) => `<circle cx="${cx}" cy="${cy}" r="${r}" fill="${c}" opacity="${o}"/>`;
-  const wash =
-    // Top band — stops[0] (right) + stops[1] (left) blend across the header.
-    blob(W * 0.92, H * -0.04, 420, G.stops[0], 0.5) +
-    blob(W * 0.06, H * 0.02, 380, G.stops[1], 0.44) +
-    blob(W * 0.5, H * -0.08, 340, G.stops[2], 0.32) +
-    // Bottom-right — a smaller secondary wash behind the footer.
-    blob(W * 1.02, H * 0.98, 320, G.stops[2], 0.46) +
-    blob(W * 0.78, H * 1.05, 300, G.stops[0], 0.34);
+  const disc = (fx, fy, r, c, o) =>
+    `<circle cx="${(W * fx).toFixed(1)}" cy="${(H * fy).toFixed(1)}" r="${r}" fill="${c}" opacity="${o}"/>`;
+  const mesh =
+    disc(0.04, 0.02, 640, G.stops[0], 0.9) + // top-left
+    disc(1.0, 0.03, 640, G.stops[2], 0.9) +  // top-right
+    disc(0.98, 0.5, 600, G.stops[1], 0.8) +  // mid-right
+    disc(0.92, 1.0, 660, G.stops[0], 0.86) + // bottom-right
+    disc(0.04, 1.0, 660, G.stops[1], 0.86) + // bottom-left
+    disc(0.5, 0.5, 640, G.stops[2], 0.66);   // center bind
   return (
     `<rect width="${W}" height="${H}" fill="#ffffff"/>` +
-    `<g filter="url(#gwblur)">${wash}</g>` +
-    `<rect width="${W}" height="${H}" fill="url(#gwveil)"/>`
+    `<g filter="url(#gmesh)">${mesh}</g>` +
+    `<rect width="${W}" height="${H}" fill="#ffffff" opacity="0.38"/>` + // global pastelize
+    `<rect width="${W}" height="${H}" fill="url(#gmveil)"/>`
   );
 }
 

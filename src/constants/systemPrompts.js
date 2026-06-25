@@ -522,13 +522,13 @@ const COLOR_THEMES = {
 
   gradient_mesh: {
     key: 'gradient_mesh',
-    name: 'Mesh Gradient',
+    name: 'Glow Gradient',
     resvgBackground: '#0b0b14',
     styleInstructions: `\
-- Background: a DARK canvas (#0b0b14). Paint 4-5 LARGE soft-blurred circles ("gradient blobs") in the three GRADIENT COLORS listed below, each with a heavy feGaussianBlur (stdDeviation ~80-100) so they read as soft glows, positioned around the TOP, BOTTOM and CORNERS so the center stays readable. Then lay a subtle dark overlay (#0b0b14 at ~0.28 opacity) over everything to keep the middle legible. The result is a vivid glowing mesh-gradient backdrop.
+- Background: a DARK canvas (#0b0b14). Paint 4-5 LARGE soft-blurred circles ("gradient blobs") in the three GRADIENT COLORS listed below, each with a heavy feGaussianBlur (stdDeviation ~80-100) so they read as soft glows, positioned around the TOP, BOTTOM and CORNERS so the center stays readable. Then lay a subtle dark overlay (#0b0b14 at ~0.28 opacity) over everything to keep the middle legible. The result is a vivid glowing backdrop.
 - Card fills: frosted dark glass — rgba(255,255,255,0.05) with 1px rgba(255,255,255,0.12) stroke, rx=22. Drop shadow via feDropShadow (dy=6, stdDeviation=14, flood-opacity 0.50).
 - Accent: use the ACCENT color below (a light tint of the gradient) for hero numbers, key icons and the footer bar. Text: #f5f3ff headings, #d8d2e8 body, #9a92b5 muted.
-- Look: vivid glassmorphic mesh-gradient on dark — glowing color blobs, frosted cards, premium and modern.`,
+- Look: vivid glassmorphic glow on dark — glowing color blobs, frosted cards, premium and modern.`,
   },
 
   gradient_geo: {
@@ -544,13 +544,13 @@ const COLOR_THEMES = {
 
   gradient_aurora: {
     key: 'gradient_aurora',
-    name: 'Aurora Gradient',
+    name: 'Mesh Gradient',
     resvgBackground: '#ffffff',
     styleInstructions: `\
-- Background: a NEAR-WHITE canvas (#ffffff). Paint a SOFT PASTEL AURORA WASH — large, smoothly blended blobs of the three GRADIENT COLORS below at LOW opacity (0.10-0.22) so they read as a soft watercolor blend, NOT vivid blobs. Place ONE wash hugging the TOP band (behind the header, sweeping in from the top-right and top-left so the two colors MIX in the middle) and a SECOND smaller wash hugging the BOTTOM-right (behind the footer). The CENTER of the canvas stays clean near-white so all body text is crisp. NO geometric shapes, NO rings/triangles/dots, NO hard edges — this theme is pure soft gradient. Build each wash from a radial gradient that fades to fully transparent (stop-opacity 0 at the outer edge); do NOT use a heavy feGaussianBlur on big shapes (it is slow) — soft radial-gradient stops give the same blurred wash.
+- Background: a full-canvas SMOOTH MESH GRADIENT built from the three GRADIENT COLORS below. Place 5-6 LARGE soft color blobs as mesh control points — one near EACH corner, one or two on the side edges, and one near the center — using ALL three colors so the WHOLE canvas is a seamless multi-color blend with NO white gaps and NO hard edges. Apply a heavy feGaussianBlur ONCE to the whole blob group (stdDeviation ~90-120) so the colors MELT into each other like a real mesh gradient. Then lay a WHITE veil over everything — a flat white rect at ~0.4 opacity PLUS a radial white gradient that is brightest in the CENTER — so the mesh becomes a soft PASTEL field and all body text + cards stay crisp and legible. NO geometric shapes, NO rings/triangles/dots — pure mesh.
 - Card fills: #ffffff with 1px #eee9f3 border, rx=20. Light airy shadow via feDropShadow (dy=5, stdDeviation=14, flood-opacity 0.07). NO glows, NO frosted glass.
 - Accent: use the ACCENT color below (a darker shade of the gradient) for the hero number, key icons and the footer bar. Text: #1a1330 headings, #463a5e body, #7c7391 muted.
-- Look: premium soft pastel aurora — a light, airy multi-color gradient wash that hugs the top and bottom edges and blends colors, with crisp white cards floating over clean negative space. Calm, expensive, modern. Distinct from the dark Mesh and the shape-based Geo themes: this is a SOFT WASH only.`,
+- Look: premium soft pastel MESH GRADIENT — a smooth full-canvas multi-color blend kept light enough for crisp dark text and white cards. Distinct from the dark Glow theme and the shape-based Geo theme: this is a SMOOTH FULL-CANVAS MESH.`,
   },
 
   sketch_notes: {
