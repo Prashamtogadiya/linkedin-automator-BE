@@ -1,7 +1,17 @@
 const { google } = require('googleapis');
 const { Readable } = require('stream');
 
+// A single OAuth2 client is reused across all Drive operations. googleapis
+// caches the access token on the client and only hits oauth2.googleapis.com/token
+// when it has expired — so building a fresh client per call (the old behaviour)
+// was triggering a token refresh on EVERY upload/download/permission op. Under
+// concurrency (two carousels rendering at once) that burst of token requests is
+// what produced the intermittent "oauth2.googleapis.com/token failed" errors.
+let cachedAuth = null;
+
 function getAuth() {
+  if (cachedAuth) return cachedAuth;
+
   const clientId = process.env.GOOGLE_DRIVE_CLIENT_ID;
   const clientSecret = process.env.GOOGLE_DRIVE_CLIENT_SECRET;
   const refreshToken = process.env.GOOGLE_DRIVE_REFRESH_TOKEN;
@@ -13,7 +23,55 @@ function getAuth() {
 
   const oauth2Client = new google.auth.OAuth2(clientId, clientSecret, redirectUri);
   oauth2Client.setCredentials({ refresh_token: refreshToken });
-  return oauth2Client;
+  cachedAuth = oauth2Client;
+  return cachedAuth;
+}
+
+// Transient network / upstream failures that are safe to retry. Empty-reason
+// fetch failures (ECONNRESET, socket hang up, ETIMEDOUT) and Google's 429/5xx
+// throttle responses are all retryable — a permanent error like invalid_grant
+// is not and is left to bubble immediately.
+const RETRYABLE_CODES = new Set([
+  'ECONNRESET',
+  'ETIMEDOUT',
+  'ENOTFOUND',
+  'EAI_AGAIN',
+  'ECONNREFUSED',
+  'EPIPE',
+]);
+
+function isRetryable(err) {
+  if (!err) return false;
+  if (RETRYABLE_CODES.has(err.code)) return true;
+  const status = err?.response?.status || err?.code;
+  if ([429, 500, 502, 503, 504].includes(Number(status))) return true;
+  const msg = String(err.message || '').toLowerCase();
+  return (
+    msg.includes('socket hang up') ||
+    msg.includes('network') ||
+    msg.includes('econnreset') ||
+    msg.includes('timeout') ||
+    msg.includes('eai_again')
+  );
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** Runs fn, retrying transient network/throttle failures with exponential backoff. */
+async function withRetry(fn, label, attempts = 3) {
+  let lastErr;
+  for (let i = 0; i < attempts; i++) {
+    try {
+      return await fn();
+    } catch (err) {
+      lastErr = err;
+      if (!isRetryable(err) || i === attempts - 1) throw err;
+      const backoff = 400 * 2 ** i + Math.floor(Math.random() * 200);
+      console.warn(`[Drive] ${label} attempt ${i + 1} failed (${err.code || err.message}); retrying in ${backoff}ms`);
+      await sleep(backoff);
+    }
+  }
+  throw lastErr;
 }
 
 async function uploadImage(imageBuffer, filename, mimeType = 'image/png') {
@@ -23,17 +81,22 @@ async function uploadImage(imageBuffer, filename, mimeType = 'image/png') {
 
   let file;
   try {
-    file = await drive.files.create({
-      requestBody: {
-        name: filename,
-        ...(folderId && { parents: [folderId] }),
-      },
-      media: {
-        mimeType,
-        body: Readable.from(imageBuffer),
-      },
-      fields: 'id',
-    });
+    // Readable.from must be rebuilt per attempt — a stream cannot be re-read.
+    file = await withRetry(
+      () =>
+        drive.files.create({
+          requestBody: {
+            name: filename,
+            ...(folderId && { parents: [folderId] }),
+          },
+          media: {
+            mimeType,
+            body: Readable.from(imageBuffer),
+          },
+          fields: 'id',
+        }),
+      'upload'
+    );
   } catch (err) {
     const reason = err?.response?.data?.error || err.message;
     if (reason === 'invalid_grant') {
@@ -49,10 +112,14 @@ async function uploadImage(imageBuffer, filename, mimeType = 'image/png') {
   const fileId = file.data.id;
 
   // Make publicly readable so LinkedIn can download it
-  await drive.permissions.create({
-    fileId,
-    requestBody: { role: 'reader', type: 'anyone' },
-  });
+  await withRetry(
+    () =>
+      drive.permissions.create({
+        fileId,
+        requestBody: { role: 'reader', type: 'anyone' },
+      }),
+    'permissions'
+  );
 
   // Google's CDN endpoint serves the raw image bytes and is hotlink-friendly
   // (works in <img> tags and server-side fetch). The legacy uc?export=download
@@ -70,10 +137,14 @@ async function downloadImage(fileId) {
   const drive = google.drive({ version: 'v3', auth: getAuth() });
 
   // Fetch mime type and bytes in parallel
-  const [meta, media] = await Promise.all([
-    drive.files.get({ fileId, fields: 'mimeType' }),
-    drive.files.get({ fileId, alt: 'media' }, { responseType: 'arraybuffer' }),
-  ]);
+  const [meta, media] = await withRetry(
+    () =>
+      Promise.all([
+        drive.files.get({ fileId, fields: 'mimeType' }),
+        drive.files.get({ fileId, alt: 'media' }, { responseType: 'arraybuffer' }),
+      ]),
+    'download'
+  );
 
   return {
     buffer: Buffer.from(media.data),
@@ -84,7 +155,7 @@ async function downloadImage(fileId) {
 async function deleteImage(fileId) {
   try {
     const drive = google.drive({ version: 'v3', auth: getAuth() });
-    await drive.files.delete({ fileId });
+    await withRetry(() => drive.files.delete({ fileId }), 'delete');
   } catch (err) {
     console.warn(`[Drive] Could not delete file ${fileId}: ${err.message}`);
   }

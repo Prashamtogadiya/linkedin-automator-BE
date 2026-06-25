@@ -104,15 +104,34 @@ async function groqChat({ model, messages, maxTokens = 1500, temperature = 0.4 }
 
   let lastErr;
   for (let attempt = 0; attempt < GROQ_MAX_RETRIES; attempt++) {
-    const response = await axios.post(
-      GROQ_URL,
-      body,
-      {
-        headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-        timeout: 120000,
-        validateStatus: null,
-      }
-    );
+    let response;
+    try {
+      response = await axios.post(
+        GROQ_URL,
+        body,
+        {
+          headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+          timeout: 120000,
+          validateStatus: null,
+        }
+      );
+    } catch (err) {
+      // axios throws (no HTTP response) on socket/network failures — peer reset,
+      // DNS blip, timeout. Seen under concurrency as "read ECONNRESET". These are
+      // transient: back off and retry like a 503 instead of hard-failing.
+      lastErr = err;
+      const code = err?.code || err?.cause?.code;
+      const transient =
+        ['ECONNRESET', 'ETIMEDOUT', 'ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED', 'EPIPE'].includes(code) ||
+        /econnreset|socket hang up|timeout|network/i.test(String(err?.message || ''));
+      if (!transient || attempt === GROQ_MAX_RETRIES - 1) throw err;
+      const waitMs = Math.min(2 ** attempt * 2 * 1000 + 500, 20000);
+      console.warn(
+        `[Groq] network error ${code || err.message} (attempt ${attempt + 1}/${GROQ_MAX_RETRIES}). Retrying in ${Math.round(waitMs / 1000)}s…`
+      );
+      await sleep(waitMs);
+      continue;
+    }
 
     if (response.status === 200) {
       const text = response.data?.choices?.[0]?.message?.content ?? '';

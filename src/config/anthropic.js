@@ -18,6 +18,24 @@ function isRateLimitError(err) {
   );
 }
 
+// Transient socket/network failures (peer reset the connection, DNS blip,
+// timeout). These are safe to retry — distinct from a 4xx that would just fail
+// again. Seen under concurrency as "read ECONNRESET" / "socket hang up".
+const TRANSIENT_CODES = new Set(['ECONNRESET', 'ETIMEDOUT', 'ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED', 'EPIPE']);
+
+function isTransientNetworkError(err) {
+  const code = err?.code || err?.cause?.code;
+  if (TRANSIENT_CODES.has(code)) return true;
+  const msg = (err instanceof Error ? err.message : String(err)).toLowerCase();
+  return (
+    msg.includes('econnreset') ||
+    msg.includes('socket hang up') ||
+    msg.includes('etimedout') ||
+    msg.includes('network') ||
+    msg.includes('eai_again')
+  );
+}
+
 /** Wraps a ChatAnthropic instance with exponential-backoff retry on rate-limit errors. */
 class RetryableChatAnthropic {
   constructor(llm) {
@@ -33,8 +51,8 @@ class RetryableChatAnthropic {
       } catch (err) {
         lastError = err;
 
-        if (!isRateLimitError(err)) {
-          // Non-rate-limit error — re-throw immediately
+        if (!isRateLimitError(err) && !isTransientNetworkError(err)) {
+          // Non-retryable error — re-throw immediately
           throw err;
         }
 
