@@ -2,6 +2,7 @@ require('dotenv/config');
 const express = require('express');
 const cors = require('cors');
 const cookieParser = require('cookie-parser');
+const { logger, fmtDuration } = require('./utils/logger');
 const authRoutes = require('./routes/auth.routes');
 const agentRoutes = require('./routes/agent.routes');
 const creditRoutes = require('./routes/credit.routes');
@@ -25,6 +26,25 @@ app.use(
 app.use(express.json({ limit: '5mb' }));
 app.use(express.urlencoded({ extended: true }));
 app.use(cookieParser());
+
+// ---------------------------------------------------------------------------
+// HTTP access log — one line per request with status + response time.
+// 4xx → warn, 5xx → error, else info. Health checks + the high-volume image
+// proxy are logged at debug so they don't drown the signal.
+// ---------------------------------------------------------------------------
+app.use((req, res, next) => {
+  const start = process.hrtime.bigint();
+  res.on('finish', () => {
+    const ms = Number(process.hrtime.bigint() - start) / 1e6;
+    const line = `${req.method} ${req.originalUrl} → ${res.statusCode} (${fmtDuration(ms)})`;
+    const quiet = req.path === '/health' || req.path.startsWith('/api/agent/image/');
+    if (res.statusCode >= 500) logger.error('HTTP', line);
+    else if (res.statusCode >= 400) logger.warn('HTTP', line);
+    else if (quiet) logger.debug('HTTP', line);
+    else logger.info('HTTP', line);
+  });
+  next();
+});
 
 // ---------------------------------------------------------------------------
 // Health check
@@ -57,8 +77,8 @@ app.use((_req, res) => {
 // Global error handler
 // ---------------------------------------------------------------------------
 app.use((err, _req, res, _next) => {
-  console.error(`[Server] Unhandled error: ${err.message}`);
-  console.error(err.stack);
+  logger.error('Server', `Unhandled error: ${err.message}`);
+  logger.error('Server', err.stack);
 
   res.status(500).json({
     success: false,

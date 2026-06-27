@@ -28,6 +28,7 @@ const { generateImage } = require('./huggingface.service');
 const { buildInfographicSvg } = require('./infographic.service');
 const { uploadImage, deleteImage, downloadImage } = require('./googleDrive.service');
 const CreditService = require('./credit.service');
+const { logger } = require('../utils/logger');
 const { jsonrepair } = require('jsonrepair');
 
 // Themes rendered by the diffusion image model instead of the SVG path.
@@ -369,6 +370,7 @@ class AgentService {
       status: 'DRAFT',
     });
     await post.save();
+    const doneTimer = logger.time('Agent', 'Draft generation');
     console.log(`[Agent] Draft generation started | User: ${linkedinUserId} | Mode: ${mode} | Provider: ${aiProvider} | Topic: "${topic}"`);
 
     onProgress(8, 'Researching the topic');
@@ -526,6 +528,7 @@ class AgentService {
       `[Agent] Post ${post._id} AI cost: $${postCostUsd.toFixed(4)} ` +
         `(${postInputTokens} in / ${postOutputTokens} out tokens).`
     );
+    doneTimer(`Draft ready (post ${post._id})`);
 
     return post;
   }
@@ -1155,6 +1158,7 @@ class AgentService {
     const maxSlides = slideStyle === 'image' ? 8 : 10;
     const n = Math.max(3, Math.min(maxSlides, Number(slideCount) || 6));
 
+    const carouselTimer = logger.time('Carousel', 'Carousel generation');
     onProgress(10, 'Researching the topic');
     // Light research so slides are concrete, not generic.
     let research = '';
@@ -1332,6 +1336,7 @@ class AgentService {
     await post.save();
     await CreditService.incrementPosts(1);
     console.log(`[Carousel] Draft ready (${slides.length} ${slideStyle} slides). Post ID: ${post._id}`);
+    carouselTimer(`Carousel ready (post ${post._id})`);
     return post;
   }
 

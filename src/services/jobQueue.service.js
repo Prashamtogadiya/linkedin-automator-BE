@@ -18,6 +18,7 @@
 // To upgrade later: `npm i bullmq ioredis`, set REDIS_URL — no code changes.
 // ---------------------------------------------------------------------------
 const crypto = require('crypto');
+const { logger, fmtDuration } = require('../utils/logger');
 
 // jobType -> async (payload, { onProgress }) => JSON-serializable result.
 const handlers = {};
@@ -57,11 +58,14 @@ function memEnqueue(type, payload) {
     finishedAt: null,
   };
   memJobs.set(id, rec);
+  logger.info('Jobs', `queued ${type} ${id}`);
   // Run async so the HTTP handler returns immediately.
   setImmediate(async () => {
+    const t0 = Date.now();
     rec.status = 'active';
     rec.progress = 5;
     rec.progressLabel = 'Starting';
+    logger.info('Jobs', `started ${type} ${id}`);
     try {
       const onProgress = (pct, label) => {
         if (Number.isFinite(pct)) rec.progress = Math.max(rec.progress, Math.min(99, Math.round(pct)));
@@ -71,10 +75,11 @@ function memEnqueue(type, payload) {
       rec.status = 'completed';
       rec.progress = 100;
       rec.progressLabel = 'Done';
+      logger.info('Jobs', `completed ${type} ${id} in ${fmtDuration(Date.now() - t0)}`);
     } catch (err) {
       rec.error = err instanceof Error ? err.message : String(err);
       rec.status = 'failed';
-      console.error(`[Jobs] ${type} ${id} failed: ${rec.error}`);
+      logger.error('Jobs', `failed ${type} ${id} after ${fmtDuration(Date.now() - t0)}: ${rec.error}`);
     } finally {
       rec.finishedAt = Date.now();
       pruneMem();
@@ -139,13 +144,19 @@ function tryInitBull() {
       async (job) => {
         const fn = handlers[job.name];
         if (!fn) throw new Error(`Unknown job type: ${job.name}`);
+        const t0 = Date.now();
+        logger.info('Jobs', `started ${job.name} ${job.id}`);
         const onProgress = (pct, label) => job.updateProgress({ pct: Math.round(pct), label });
-        return await fn(job.data, { onProgress });
+        const result = await fn(job.data, { onProgress });
+        logger.info('Jobs', `completed ${job.name} ${job.id} in ${fmtDuration(Date.now() - t0)}`);
+        return result;
       },
       { connection, concurrency: Number(process.env.JOB_CONCURRENCY || 3) }
     );
-    worker.on('failed', (job, err) => console.error(`[Jobs] ${job?.name} ${job?.id} failed: ${err.message}`));
-    worker.on('error', (err) => console.error(`[Jobs] Worker error: ${err.message}`));
+    worker.on('failed', (job, err) =>
+      logger.error('Jobs', `failed ${job?.name} ${job?.id}: ${err.message}`)
+    );
+    worker.on('error', (err) => logger.error('Jobs', `Worker error: ${err.message}`));
     console.log(`[Jobs] BullMQ + Redis backend active (concurrency ${Number(process.env.JOB_CONCURRENCY || 3)}).`);
     return { queue, worker, connection };
   } catch (err) {
@@ -173,6 +184,7 @@ async function enqueue(type, payload) {
       removeOnComplete: { age: 3600, count: 500 },
       removeOnFail: { age: 3600 },
     });
+    logger.info('Jobs', `queued ${type} ${job.id}`);
     return String(job.id);
   }
   return memEnqueue(type, payload);
