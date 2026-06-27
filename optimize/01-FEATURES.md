@@ -113,7 +113,9 @@ Current capabilities (baseline — already built, do NOT re-list as features):
 
 ## Tier 2 — Strong value, medium effort
 
-### F6. Background job queue for generation (BullMQ + Redis)
+### F6. Background job queue for generation (BullMQ + Redis) — ✅ DONE (Redis optional)
+**Status:** Implemented with a dual backend so it needs **no infra to use**: an **in-process** queue by default (zero setup) that auto-upgrades to **BullMQ + Redis** when `REDIS_URL` + `bullmq`/`ioredis` are present. Controllers (`generate`, `carousel/generate`, `image-variants`) now return `202 + { jobId }`; clients poll `GET /agent/jobs/:id` for `status/progress/result`. Frontend `api.ts` wrappers enqueue→poll transparently (same return types) and surface a live progress bar. Full write-up: **`F6_BACKGROUND_JOBS.md`**.
+
 **What:** Move carousel/image/post generation off the request thread into a job queue with workers. (Already designed in `docs/SCALING_RENDER_PIPELINE.md` step 4.)
 
 **Why:** Generation is 10–40s and currently holds an HTTP connection open → client timeouts, lost work on deploy/crash, no retries, no horizontal scale. This is both a **feature** (job status UI, retries) and an **optimization** (covered in `02-OPTIMIZATIONS.md`).
@@ -251,7 +253,7 @@ Current capabilities (baseline — already built, do NOT re-list as features):
 | F3 | Drag-drop calendar | 1 | 2 | 1–1.5 d | — | ✅ done |
 | F4 | First-comment automation | 1 | 2 | 1 d | LinkedIn social actions | ⬜ |
 | F5 | Multi-LinkedIn accounts | 1 | 4 | 3–4 d | auth/JWT refactor | ⬜ |
-| F6 | Job queue (BullMQ) | 2 | 4 | 1 d | Redis | ⬜ |
+| F6 | Job queue (BullMQ) | 2 | 4 | 1 d | Redis | ✅ done (Redis optional) |
 | F7 | A/B variants | 2 | 3 | 1.5–2 d | credit cost | ✅ done |
 | F8 | Brand voice profiles | 2 | 3 | 2 d | — | ⬜ |
 | F9 | Topic bank / series | 2 | 3 | 2 d | — | ⬜ |

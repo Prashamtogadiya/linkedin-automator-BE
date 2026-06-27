@@ -81,7 +81,7 @@ function toGroqMessages(messages) {
   });
 }
 
-const GROQ_MAX_RETRIES = 4;
+const GROQ_MAX_RETRIES = 5;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -125,7 +125,7 @@ async function groqChat({ model, messages, maxTokens = 1500, temperature = 0.4 }
         ['ECONNRESET', 'ETIMEDOUT', 'ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED', 'EPIPE'].includes(code) ||
         /econnreset|socket hang up|timeout|network/i.test(String(err?.message || ''));
       if (!transient || attempt === GROQ_MAX_RETRIES - 1) throw err;
-      const waitMs = Math.min(2 ** attempt * 2 * 1000 + 500, 20000);
+      const waitMs = Math.min(2 ** attempt * 2 * 1000 + 500, 30000);
       console.warn(
         `[Groq] network error ${code || err.message} (attempt ${attempt + 1}/${GROQ_MAX_RETRIES}). Retrying in ${Math.round(waitMs / 1000)}s…`
       );
@@ -144,7 +144,7 @@ async function groqChat({ model, messages, maxTokens = 1500, temperature = 0.4 }
       // Honor server hint, else exponential backoff. Cap so we never hang long.
       const waitMs = Math.min(
         (Number.isFinite(retryAfter) ? retryAfter : 2 ** attempt * 2) * 1000 + 500,
-        20000
+        30000
       );
       lastErr = new Error(
         `[Groq] ${response.status} on ${model}: ${response.data?.error?.message || 'rate limited'}`
@@ -156,6 +156,11 @@ async function groqChat({ model, messages, maxTokens = 1500, temperature = 0.4 }
         await sleep(waitMs);
         continue;
       }
+      // Out of retries on a rate limit → throw a clean, user-facing message
+      // (the raw Groq dump is noise to the end user).
+      throw new Error(
+        'Free AI tier is rate-limited right now (Groq tokens-per-minute). Wait ~30s and retry, or switch the engine to Claude.'
+      );
     }
 
     // Non-retryable (or out of retries) → throw with the server's message.

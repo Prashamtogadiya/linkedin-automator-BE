@@ -58,7 +58,7 @@ function isRetryable(err) {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** Runs fn, retrying transient network/throttle failures with exponential backoff. */
-async function withRetry(fn, label, attempts = 3) {
+async function withRetry(fn, label, attempts = 5) {
   let lastErr;
   for (let i = 0; i < attempts; i++) {
     try {
@@ -66,13 +66,19 @@ async function withRetry(fn, label, attempts = 3) {
     } catch (err) {
       lastErr = err;
       if (!isRetryable(err) || i === attempts - 1) throw err;
-      const backoff = 400 * 2 ** i + Math.floor(Math.random() * 200);
+      // Exponential backoff with jitter, capped at 8s so we recover from a slow
+      // network blip without hanging a job forever.
+      const backoff = Math.min(500 * 2 ** i, 8000) + Math.floor(Math.random() * 250);
       console.warn(`[Drive] ${label} attempt ${i + 1} failed (${err.code || err.message}); retrying in ${backoff}ms`);
       await sleep(backoff);
     }
   }
   throw lastErr;
 }
+
+// Per-request timeout (ms) for googleapis calls. Without it a stalled socket can
+// hang far longer than this; with it the call fails fast → withRetry retries.
+const DRIVE_TIMEOUT_MS = 45000;
 
 async function uploadImage(imageBuffer, filename, mimeType = 'image/png') {
   const auth = getAuth();
@@ -84,17 +90,20 @@ async function uploadImage(imageBuffer, filename, mimeType = 'image/png') {
     // Readable.from must be rebuilt per attempt — a stream cannot be re-read.
     file = await withRetry(
       () =>
-        drive.files.create({
-          requestBody: {
-            name: filename,
-            ...(folderId && { parents: [folderId] }),
+        drive.files.create(
+          {
+            requestBody: {
+              name: filename,
+              ...(folderId && { parents: [folderId] }),
+            },
+            media: {
+              mimeType,
+              body: Readable.from(imageBuffer),
+            },
+            fields: 'id',
           },
-          media: {
-            mimeType,
-            body: Readable.from(imageBuffer),
-          },
-          fields: 'id',
-        }),
+          { timeout: DRIVE_TIMEOUT_MS }
+        ),
       'upload'
     );
   } catch (err) {
@@ -114,10 +123,13 @@ async function uploadImage(imageBuffer, filename, mimeType = 'image/png') {
   // Make publicly readable so LinkedIn can download it
   await withRetry(
     () =>
-      drive.permissions.create({
-        fileId,
-        requestBody: { role: 'reader', type: 'anyone' },
-      }),
+      drive.permissions.create(
+        {
+          fileId,
+          requestBody: { role: 'reader', type: 'anyone' },
+        },
+        { timeout: DRIVE_TIMEOUT_MS }
+      ),
     'permissions'
   );
 
@@ -140,8 +152,8 @@ async function downloadImage(fileId) {
   const [meta, media] = await withRetry(
     () =>
       Promise.all([
-        drive.files.get({ fileId, fields: 'mimeType' }),
-        drive.files.get({ fileId, alt: 'media' }, { responseType: 'arraybuffer' }),
+        drive.files.get({ fileId, fields: 'mimeType' }, { timeout: DRIVE_TIMEOUT_MS }),
+        drive.files.get({ fileId, alt: 'media' }, { responseType: 'arraybuffer', timeout: DRIVE_TIMEOUT_MS }),
       ]),
     'download'
   );

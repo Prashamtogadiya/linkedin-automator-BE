@@ -62,6 +62,11 @@ Already set up and working (text, image, and carousel/document posts). Part of t
 | Google Drive | `GOOGLE_DRIVE_*` | hosting images / slides | image features disabled, text posts fine |
 | MongoDB | `MONGODB_URI` | all storage | app can't start (required) |
 | Cron | `CRON_SECRET` | external cron trigger | manual/scheduler still work |
+| Redis (F6 jobs) | `REDIS_URL` | durable background job queue | **in-process queue used** (works; jobs lost on restart) |
+
+### Redis (F6 background jobs) — OPTIONAL
+`bullmq` + `ioredis` are already installed. Leave `REDIS_URL` commented in `.env` → the in-process queue runs (fine for one server). Uncomment it with a real URL → durable BullMQ queue (retries, survives restarts, scales).
+**Where to get a free Redis URL:** Upstash (https://console.upstash.com — `rediss://` URL), Redis Cloud (https://redis.io/try-free), or local `docker run -p 6379:6379 redis` → `redis://localhost:6379`. Optional `JOB_CONCURRENCY` (default 3). Full detail: `F6_BACKGROUND_JOBS.md`.
 
 ---
 

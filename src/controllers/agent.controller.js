@@ -1,6 +1,7 @@
 const { AgentService } = require('../services/agent.service');
 const { AutopilotService } = require('../services/autopilot.service');
 const { AnalyticsService } = require('../services/analytics.service');
+const { enqueue, getJob } = require('../services/jobQueue.service');
 const { Post } = require('../models/Post');
 const { uploadImage, downloadImage } = require('../services/googleDrive.service');
 const {
@@ -63,13 +64,16 @@ const getTrending = async (req, res) => {
   }
 };
 
-/** POST /api/agent/generate — research+write+critic+humanize, save DRAFT, return (no publish). */
+/**
+ * POST /api/agent/generate — F6: enqueue the generation pipeline and return
+ * 202 + { jobId } immediately (no held connection). Poll GET /agent/jobs/:id.
+ */
 const generate = async (req, res) => {
   try {
     const linkedinUserId = getLinkedInUserId(req);
     const parsed = generateSchema.parse(req.body);
 
-    const post = await AgentService.generateDraft({
+    const jobId = await enqueue('generateDraft', {
       linkedinUserId,
       mode: parsed.mode,
       topic: parsed.topic,
@@ -82,9 +86,39 @@ const generate = async (req, res) => {
       provider: parsed.provider,
     });
 
-    res.status(200).json({ success: true, message: 'Draft generated.', data: post.toObject() });
+    res.status(202).json({ success: true, message: 'Generation queued.', data: { jobId } });
   } catch (error) {
     handleError(res, error, 'generate');
+  }
+};
+
+/** GET /api/agent/jobs/:id — F6: poll a background job's status/result. */
+const getJobStatus = async (req, res) => {
+  try {
+    const linkedinUserId = getLinkedInUserId(req);
+    const job = await getJob(String(req.params.id));
+    if (!job) {
+      res.status(404).json({ success: false, message: 'Job not found or expired.' });
+      return;
+    }
+    // Jobs carry their owner; never let one user read another's job result.
+    if (job.owner && job.owner !== linkedinUserId) {
+      res.status(404).json({ success: false, message: 'Job not found.' });
+      return;
+    }
+    res.status(200).json({
+      success: true,
+      data: {
+        jobId: job.id,
+        status: job.status,
+        progress: job.progress,
+        progressLabel: job.progressLabel,
+        result: job.result,
+        error: job.error,
+      },
+    });
+  } catch (error) {
+    handleError(res, error, 'getJobStatus');
   }
 };
 
@@ -140,14 +174,29 @@ const serveImage = async (req, res) => {
       imageCache.set(fileId, entry);
     }
 
+    // Client may have navigated away / canceled the <img> request while we were
+    // fetching from Drive — don't try to write to a dead socket.
+    if (req.aborted || res.writableEnded) return;
+
     // Drive file IDs are immutable + content never changes → cache hard.
     res.set('Cache-Control', 'public, max-age=31536000, immutable');
     res.set('Content-Type', entry.mimeType);
     res.send(entry.buffer);
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Unknown error';
+    // A client abort (browser canceled the image load — preview re-render, nav
+    // away) is NOT a server error: don't log it, and don't write to a gone
+    // socket. Recognise the common abort signatures.
+    const aborted =
+      req.aborted ||
+      res.writableEnded ||
+      /aborted|ECONNABORTED|ECONNRESET|request to .* aborted/i.test(message) ||
+      error?.code === 'ABORT_ERR' ||
+      error?.name === 'AbortError';
+    if (aborted) return;
+
     console.error(`[Agent Controller] serveImage failed: ${message}`);
-    res.status(404).json({ success: false, message: 'Image not found.' });
+    if (!res.headersSent) res.status(404).json({ success: false, message: 'Image not found.' });
   }
 };
 
@@ -196,24 +245,24 @@ const regenerateImage = async (req, res) => {
   }
 };
 
-/** POST /api/agent/:postId/image-variants — generate N candidate cover images (F7), no commit. */
+/** POST /api/agent/:postId/image-variants — F6: enqueue N candidate covers (F7), return 202 + jobId. */
 const imageVariants = async (req, res) => {
   try {
     const linkedinUserId = getLinkedInUserId(req);
-    const result = await AgentService.generateImageVariants(String(req.params.postId), linkedinUserId, {
-      count: req.body?.count,
-      themes: Array.isArray(req.body?.themes) ? req.body.themes : undefined,
-      colorTheme: req.body?.colorTheme,
-      gradientPreset: req.body?.gradientPreset,
-      brandHandle: req.body?.brandHandle,
-      provider: req.body?.provider,
+    const jobId = await enqueue('imageVariants', {
+      linkedinUserId,
+      postId: String(req.params.postId),
+      opts: {
+        count: req.body?.count,
+        themes: Array.isArray(req.body?.themes) ? req.body.themes : undefined,
+        colorTheme: req.body?.colorTheme,
+        gradientPreset: req.body?.gradientPreset,
+        brandHandle: req.body?.brandHandle,
+        provider: req.body?.provider,
+      },
     });
-    res.status(200).json({ success: true, message: 'Image variants generated.', data: result });
+    res.status(202).json({ success: true, message: 'Image variants queued.', data: { jobId } });
   } catch (error) {
-    if (error instanceof Error && error.message.includes('not found')) {
-      res.status(404).json({ success: false, message: 'Post not found.' });
-      return;
-    }
     handleError(res, error, 'imageVariants');
   }
 };
@@ -391,13 +440,13 @@ const aiTransform = async (req, res) => {
   }
 };
 
-/** POST /api/agent/carousel/generate — generate a multi-slide carousel draft. */
+/** POST /api/agent/carousel/generate — F6: enqueue carousel generation, return 202 + jobId. */
 const generateCarousel = async (req, res) => {
   try {
     const linkedinUserId = getLinkedInUserId(req);
     const parsed = carouselGenerateSchema.parse(req.body);
-    const post = await AgentService.generateCarousel({ linkedinUserId, ...parsed });
-    res.status(200).json({ success: true, message: 'Carousel draft generated.', data: post.toObject() });
+    const jobId = await enqueue('generateCarousel', { linkedinUserId, ...parsed });
+    res.status(202).json({ success: true, message: 'Carousel generation queued.', data: { jobId } });
   } catch (error) {
     handleError(res, error, 'generateCarousel');
   }
@@ -581,4 +630,5 @@ module.exports = {
   setImage,
   syncAnalytics,
   getBestTimes,
+  getJobStatus,
 };

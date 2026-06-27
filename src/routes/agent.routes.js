@@ -28,6 +28,7 @@ const {
   setImage,
   syncAnalytics,
   getBestTimes,
+  getJobStatus,
 } = require('../controllers/agent.controller');
 const { requireAuth, requireLinkedIn } = require('../middleware/auth');
 const { uploadSingleImage } = require('../middleware/upload');
@@ -56,6 +57,8 @@ router.put('/autopilot', requireAuth, requireLinkedIn, updateAutopilot);
 router.get('/autopilot/pending', requireAuth, requireLinkedIn, getAutopilotPending);
 router.post('/analytics/sync', requireAuth, requireLinkedIn, syncAnalytics);
 router.get('/best-times', requireAuth, requireLinkedIn, getBestTimes);
+// F6 — background job status polling.
+router.get('/jobs/:id', requireAuth, requireLinkedIn, getJobStatus);
 
 router.post('/:postId/publish', requireAuth, requireLinkedIn, publish);
 router.post('/:postId/publish-carousel', requireAuth, requireLinkedIn, publishCarousel);

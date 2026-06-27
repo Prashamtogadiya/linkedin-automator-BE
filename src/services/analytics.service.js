@@ -83,7 +83,12 @@ class AnalyticsService {
       };
     } catch (err) {
       const reason = classifyError(err);
-      console.warn(`[Analytics] Metrics sync failed for post ${post._id} (${reason}): ${err.message}`);
+      // no_scope / unsupported are EXPECTED states (LinkedIn read access not
+      // granted, or post type not readable) — store them quietly, no log spam.
+      // Only a genuinely unexpected error is worth a warning.
+      if (reason === 'error') {
+        console.warn(`[Analytics] Unexpected metrics error for post ${post._id}: ${err.message}`);
+      }
       post.metrics = {
         ...(post.metrics?.toObject ? post.metrics.toObject() : post.metrics || {}),
         available: false,
@@ -95,7 +100,25 @@ class AnalyticsService {
     return post.metrics;
   }
 
-  /** Syncs all of a user's recent published posts. Returns { synced, available }. */
+  /** Marks a post's metrics unavailable WITHOUT an API call (used to short-circuit
+   *  a user whose token clearly lacks the read scope — avoids N redundant 403s). */
+  static async markUnavailable(post, reason) {
+    post.metrics = {
+      ...(post.metrics?.toObject ? post.metrics.toObject() : post.metrics || {}),
+      available: false,
+      reason,
+      lastSyncedAt: new Date(),
+    };
+    await post.save();
+    return post.metrics;
+  }
+
+  /**
+   * Syncs one user's recent published posts. SHORT-CIRCUITS: the moment a post
+   * returns no_scope (the user's token lacks r_member_social), every remaining
+   * post is marked unavailable WITHOUT another API call — so we don't fire (and
+   * log) one 403 per post. Returns { synced, available, reason }.
+   */
   static async syncUserPosts(linkedinUserId) {
     const cutoff = new Date(Date.now() - SYNC_WINDOW_DAYS * 24 * 60 * 60 * 1000);
     const posts = await Post.find({
@@ -104,17 +127,29 @@ class AnalyticsService {
       linkedinPostId: { $nin: [null, ''] },
       updatedAt: { $gte: cutoff },
     });
+    if (posts.length === 0) return { synced: 0, available: false, reason: 'ok' };
 
     // Bail early (and cheaply) if this user has no LinkedIn token at all.
     const token = await Token.findOne({ linkedinUserId });
-    if (!token) return { synced: 0, available: false, reason: 'no_scope' };
+    if (!token) {
+      for (const post of posts) await AnalyticsService.markUnavailable(post, 'no_scope');
+      return { synced: posts.length, available: false, reason: 'no_scope' };
+    }
 
     let available = 0;
     let lastReason = 'ok';
+    let scopeBlocked = false;
     for (const post of posts) {
+      if (scopeBlocked) {
+        await AnalyticsService.markUnavailable(post, 'no_scope');
+        continue;
+      }
       const m = await AnalyticsService.syncPost(post);
       if (m.available) available += 1;
-      else lastReason = m.reason || lastReason;
+      else {
+        lastReason = m.reason || lastReason;
+        if (m.reason === 'no_scope') scopeBlocked = true; // stop hitting the API
+      }
     }
     return {
       synced: posts.length,
@@ -123,23 +158,37 @@ class AnalyticsService {
     };
   }
 
-  /** Background sweep across all users (called by the scheduler). */
+  /**
+   * Background sweep across all users (scheduler, every 6h). Processes each user
+   * via syncUserPosts (which short-circuits on no_scope) and logs ONE summary
+   * line — never one line per post.
+   */
   static async syncAllDuePosts() {
     const cutoff = new Date(Date.now() - SYNC_WINDOW_DAYS * 24 * 60 * 60 * 1000);
-    const posts = await Post.find({
+    const userIds = await Post.distinct('linkedinUserId', {
       status: 'PUBLISHED',
       linkedinPostId: { $nin: [null, ''] },
       updatedAt: { $gte: cutoff },
     });
-    if (posts.length === 0) return;
-    console.log(`[Analytics] Background sync of ${posts.length} published post(s).`);
-    for (const post of posts) {
+    if (userIds.length === 0) return;
+
+    let totalPosts = 0;
+    let totalAvailable = 0;
+    let noScopeUsers = 0;
+    for (const linkedinUserId of userIds) {
       try {
-        await AnalyticsService.syncPost(post);
+        const r = await AnalyticsService.syncUserPosts(linkedinUserId);
+        totalPosts += r.synced;
+        if (r.available) totalAvailable += 1;
+        if (r.reason === 'no_scope') noScopeUsers += 1;
       } catch (err) {
-        console.warn(`[Analytics] Background sync error for ${post._id}: ${err.message}`);
+        console.warn(`[Analytics] Sync error for user ${linkedinUserId}: ${err.message}`);
       }
     }
+    console.log(
+      `[Analytics] Background sync done: ${totalPosts} post(s) across ${userIds.length} user(s); ` +
+        `${totalAvailable} user(s) with live metrics, ${noScopeUsers} without read access.`
+    );
   }
 
   /**

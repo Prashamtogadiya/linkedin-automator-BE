@@ -353,7 +353,7 @@ class AgentService {
    * The user reviews/edits the content, then calls publish or schedule.
    */
   static async generateDraft(input) {
-    const { linkedinUserId, mode, topic, postType, brief, generateImage = false, colorTheme = 'dark_tech', gradientPreset = 'indigo', brandHandle = null, provider, source = 'manual' } = input;
+    const { linkedinUserId, mode, topic, postType, brief, generateImage = false, colorTheme = 'dark_tech', gradientPreset = 'indigo', brandHandle = null, provider, source = 'manual', onProgress = () => {} } = input;
     const aiProvider = resolveProvider(provider);
 
     const post = new Post({
@@ -371,6 +371,7 @@ class AgentService {
     await post.save();
     console.log(`[Agent] Draft generation started | User: ${linkedinUserId} | Mode: ${mode} | Provider: ${aiProvider} | Topic: "${topic}"`);
 
+    onProgress(8, 'Researching the topic');
     // Step 1: Research
     const searchQuery = brief
       ? `${topic} ${brief} latest technical insights 2026`
@@ -402,6 +403,7 @@ class AgentService {
       postOutputTokens += c.output;
     };
 
+    onProgress(40, 'Writing the post');
     const typeHint = getPostTypeDirective(postType);
     const briefHint = brief ? `\n\nAuthor's brief / angle to honor: ${brief}` : '';
 
@@ -491,6 +493,7 @@ class AgentService {
     await post.save();
     console.log(`[Agent] Draft ready (write→critic→humanize→hashtag). Post ID: ${post._id}`);
 
+    onProgress(generateImage ? 72 : 92, generateImage ? 'Generating cover image' : 'Finalizing');
     // Stage 6+7: Image generation — only when the user explicitly opts in.
     if (generateImage && process.env.GOOGLE_DRIVE_CLIENT_ID) {
       try {
@@ -922,7 +925,7 @@ class AgentService {
    * Returns { variants: [{ imageGoogleDriveId, imageGoogleDriveUrl, imagePrompt }], ... }.
    */
   static async generateImageVariants(postId, linkedinUserId, opts = {}) {
-    const { count = 3, themes, colorTheme, gradientPreset, brandHandle, provider } = opts;
+    const { count = 3, themes, colorTheme, gradientPreset, brandHandle, provider, onProgress = () => {} } = opts;
     const post = await Post.findOne({ _id: postId, linkedinUserId });
     if (!post) throw new Error('[Agent] Post not found.');
     if (!post.content) throw new Error('[Agent] Post has no content to generate an image for.');
@@ -953,6 +956,7 @@ class AgentService {
     let totalCost = 0, totalIn = 0, totalOut = 0;
     for (let i = 0; i < jobs.length; i++) {
       const job = jobs[i];
+      onProgress(Math.round((i / jobs.length) * 100), `Rendering cover ${i + 1} of ${jobs.length}`);
       const { imagePrompt, buffer, ext, mimeType, costUsd = 0, inputTokens = 0, outputTokens = 0 } =
         await AgentService.generatePostImage(post.topic, firstParagraph, job.colorTheme, bh, provider, job.gradientPreset);
       const { fileId, viewUrl } = await uploadImage(buffer, `post-${post._id}-var${i}-${Date.now()}.${ext}`, mimeType);
@@ -1144,12 +1148,14 @@ class AgentService {
       source = 'manual',
       slideStyle = 'text',
       captionLength = 'short',
+      onProgress = () => {},
     } = input;
     const aiProvider = resolveProvider(provider);
     // Image slides cost one image generation each, so cap them tighter than text.
     const maxSlides = slideStyle === 'image' ? 8 : 10;
     const n = Math.max(3, Math.min(maxSlides, Number(slideCount) || 6));
 
+    onProgress(10, 'Researching the topic');
     // Light research so slides are concrete, not generic.
     let research = '';
     try {
@@ -1164,6 +1170,7 @@ class AgentService {
       console.warn(`[Carousel] Research skipped: ${e.message}`);
     }
 
+    onProgress(40, 'Writing the slides');
     const llm = getLLM({ provider: aiProvider, model: modelFor(aiProvider, 'write'), maxTokens: 2000 });
     const system =
       'You are a world-class LinkedIn carousel ghostwriter for a senior software-engineering audience. You produce swipeable document carousels that stop the scroll and read like a sharp practitioner who has shipped the thing — never generic, never marketing.\n\n' +
@@ -1251,12 +1258,14 @@ class AgentService {
     // SAME design system (shared palette, accent bar, slide counter, progress
     // bar, cover→content→cta flow) so the deck reads as a single document — not
     // N independent posters (the old per-slide cover-infographic approach).
+    onProgress(slideStyle === 'image' ? 70 : 92, slideStyle === 'image' ? 'Rendering slide images' : 'Finalizing');
     if (slideStyle === 'image' && process.env.GOOGLE_DRIVE_CLIENT_ID) {
       const plan = await AgentService.planCarouselVisuals(topic, slides, aiProvider);
       imgCost += plan.cost;
       imgIn += plan.input;
       imgOut += plan.output;
 
+      const failedSlides = [];
       for (let i = 0; i < slides.length; i++) {
         const s = slides[i];
         const sp = plan.slidesPlan[i] || {};
@@ -1285,8 +1294,17 @@ class AgentService {
           s.imageFileId = fileId;
           s.imageUrl = viewUrl;
         } catch (err) {
-          console.warn(`[Carousel] Slide ${i + 1} render failed: ${err.message}`);
+          console.warn(`[Carousel] Slide ${i + 1} render/upload failed: ${err.message}`);
+          failedSlides.push(i + 1);
         }
+      }
+      // Fail LOUD rather than save a deck missing slides (silent partial output).
+      // The whole job is marked failed with a clear, retryable message.
+      if (failedSlides.length > 0) {
+        throw new Error(
+          `Could not render ${failedSlides.length} of ${slides.length} slide image(s) (slides ${failedSlides.join(', ')}) — ` +
+            'likely a temporary Google Drive/network issue. Please try again.'
+        );
       }
     }
 
