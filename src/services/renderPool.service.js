@@ -35,8 +35,18 @@ async function runOrInline(task, args, inline) {
   }
 }
 
+// resvg in this environment has no Arial ExtraBold/Black face, so font-weight
+// 800/900/"bolder" silently falls back to a SERIF — which made some headings
+// render bold-sans (700) and others serif (800), looking like "some bold, some
+// not". Clamp every heavy weight to 700 so ALL bold text uses one consistent
+// sans face. Applied to every SVG (Claude freehand, code infographics, carousel).
+function normalizeFontWeights(svg) {
+  return String(svg).replace(/font-weight\s*=\s*(["'])\s*(?:800|900|bolder)\s*\1/gi, 'font-weight="700"');
+}
+
 /** Rasterize an SVG string → PNG Buffer (off the main thread). */
 function rasterize(svg, width, background) {
+  svg = normalizeFontWeights(svg);
   return runOrInline('rasterize', { svg, width, background }, () => {
     const { Resvg } = require('@resvg/resvg-js');
     const opts = { fitTo: { mode: 'width', value: width } };

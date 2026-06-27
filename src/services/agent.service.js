@@ -550,6 +550,7 @@ class AgentService {
       post.status = 'PUBLISHED';
       post.linkedinPostId = linkedinPostId;
       if (imageUrn) post.linkedinImageUrn = imageUrn;
+      post.publishedAt = new Date();
       post.scheduledAt = undefined;
       post.errorMessage = '';
       await post.save();
@@ -912,6 +913,87 @@ class AgentService {
       }
       return { topics: FALLBACK_TRENDING, source: 'fallback', fetchedAt: softRetryAt };
     }
+  }
+
+  /**
+   * F7 image A/B variants: generate N candidate cover images WITHOUT committing
+   * any of them to the post. Each candidate is uploaded to Drive; the caller picks
+   * one and commits via setPostImage. Spend is tracked on the post immediately.
+   * Returns { variants: [{ imageGoogleDriveId, imageGoogleDriveUrl, imagePrompt }], ... }.
+   */
+  static async generateImageVariants(postId, linkedinUserId, opts = {}) {
+    const { count = 3, themes, colorTheme, gradientPreset, brandHandle, provider } = opts;
+    const post = await Post.findOne({ _id: postId, linkedinUserId });
+    if (!post) throw new Error('[Agent] Post not found.');
+    if (!post.content) throw new Error('[Agent] Post has no content to generate an image for.');
+
+    const firstParagraph = post.content.slice(0, 1400);
+    const bh = brandHandle !== undefined ? brandHandle : (post.brandHandle || null);
+
+    // Build the list of (theme, gradient) jobs. Two modes:
+    //  - DISTINCT THEMES: caller passes `themes: [{colorTheme, gradientPreset}]`
+    //    → one variant per theme (genuinely different looks, fixes the
+    //    "all variants look the same" problem).
+    //  - SAME THEME ×N: no themes array → `count` variants of one theme
+    //    (still vary via LLM temperature on the SVG/diffusion pass).
+    let jobs;
+    if (Array.isArray(themes) && themes.length > 0) {
+      jobs = themes.slice(0, 3).map((t) => ({
+        colorTheme: t.colorTheme || post.colorTheme || 'dark_tech',
+        gradientPreset: t.gradientPreset || gradientPreset || post.gradientPreset || 'indigo',
+      }));
+    } else {
+      const theme = colorTheme || post.colorTheme || 'dark_tech';
+      const gp = gradientPreset || post.gradientPreset || 'indigo';
+      const n = Math.max(1, Math.min(3, Number(count) || 1));
+      jobs = Array.from({ length: n }, () => ({ colorTheme: theme, gradientPreset: gp }));
+    }
+
+    const variants = [];
+    let totalCost = 0, totalIn = 0, totalOut = 0;
+    for (let i = 0; i < jobs.length; i++) {
+      const job = jobs[i];
+      const { imagePrompt, buffer, ext, mimeType, costUsd = 0, inputTokens = 0, outputTokens = 0 } =
+        await AgentService.generatePostImage(post.topic, firstParagraph, job.colorTheme, bh, provider, job.gradientPreset);
+      const { fileId, viewUrl } = await uploadImage(buffer, `post-${post._id}-var${i}-${Date.now()}.${ext}`, mimeType);
+      variants.push({
+        imageGoogleDriveId: fileId,
+        imageGoogleDriveUrl: viewUrl,
+        imagePrompt,
+        colorTheme: job.colorTheme,
+        gradientPreset: job.gradientPreset,
+      });
+      totalCost += costUsd; totalIn += inputTokens; totalOut += outputTokens;
+    }
+
+    // Only track spend + brand handle here; theme is set on commit (could be mixed).
+    post.aiCostUsd = (post.aiCostUsd || 0) + totalCost;
+    post.aiInputTokens = (post.aiInputTokens || 0) + totalIn;
+    post.aiOutputTokens = (post.aiOutputTokens || 0) + totalOut;
+    post.brandHandle = bh;
+    await post.save();
+    console.log(`[Agent] Generated ${variants.length} image variant(s) for post ${post._id}.`);
+    return { variants, brandHandle: bh };
+  }
+
+  /** F7: commit a previously-generated image variant as the post's cover image. */
+  static async setPostImage(postId, linkedinUserId, fileId, viewUrl, colorTheme, gradientPreset) {
+    const post = await Post.findOne({ _id: postId, linkedinUserId });
+    if (!post) throw new Error('[Agent] Post not found.');
+    if (!fileId) throw new Error('[Agent] No image fileId provided.');
+    post.imageGoogleDriveId = fileId;
+    if (viewUrl) post.imageGoogleDriveUrl = viewUrl;
+    // Persist the chosen variant's theme so regenerate/preview stay consistent.
+    if (colorTheme) post.colorTheme = colorTheme;
+    if (gradientPreset) post.gradientPreset = gradientPreset;
+    post.includeImage = true;
+    await post.save();
+    return {
+      imageGoogleDriveId: post.imageGoogleDriveId,
+      imageGoogleDriveUrl: post.imageGoogleDriveUrl,
+      colorTheme: post.colorTheme,
+      gradientPreset: post.gradientPreset,
+    };
   }
 
   /**
@@ -1330,6 +1412,7 @@ class AgentService {
     post.status = 'PUBLISHED';
     post.linkedinPostId = linkedinPostId;
     post.linkedinDocumentUrn = documentUrn;
+    post.publishedAt = new Date();
     post.scheduledAt = undefined;
     post.errorMessage = '';
     await post.save();

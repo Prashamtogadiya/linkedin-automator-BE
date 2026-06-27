@@ -1,5 +1,6 @@
 const { AgentService } = require('../services/agent.service');
 const { AutopilotService } = require('../services/autopilot.service');
+const { AnalyticsService } = require('../services/analytics.service');
 const { Post } = require('../models/Post');
 const { uploadImage, downloadImage } = require('../services/googleDrive.service');
 const {
@@ -195,6 +196,55 @@ const regenerateImage = async (req, res) => {
   }
 };
 
+/** POST /api/agent/:postId/image-variants — generate N candidate cover images (F7), no commit. */
+const imageVariants = async (req, res) => {
+  try {
+    const linkedinUserId = getLinkedInUserId(req);
+    const result = await AgentService.generateImageVariants(String(req.params.postId), linkedinUserId, {
+      count: req.body?.count,
+      themes: Array.isArray(req.body?.themes) ? req.body.themes : undefined,
+      colorTheme: req.body?.colorTheme,
+      gradientPreset: req.body?.gradientPreset,
+      brandHandle: req.body?.brandHandle,
+      provider: req.body?.provider,
+    });
+    res.status(200).json({ success: true, message: 'Image variants generated.', data: result });
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('not found')) {
+      res.status(404).json({ success: false, message: 'Post not found.' });
+      return;
+    }
+    handleError(res, error, 'imageVariants');
+  }
+};
+
+/** POST /api/agent/:postId/set-image — commit a chosen image variant (F7). */
+const setImage = async (req, res) => {
+  try {
+    const linkedinUserId = getLinkedInUserId(req);
+    const fileId = req.body?.fileId;
+    if (!fileId || typeof fileId !== 'string') {
+      res.status(400).json({ success: false, message: 'fileId is required.' });
+      return;
+    }
+    const data = await AgentService.setPostImage(
+      String(req.params.postId),
+      linkedinUserId,
+      fileId,
+      req.body?.viewUrl,
+      req.body?.colorTheme,
+      req.body?.gradientPreset
+    );
+    res.status(200).json({ success: true, message: 'Cover image set.', data });
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('not found')) {
+      res.status(404).json({ success: false, message: 'Post not found.' });
+      return;
+    }
+    handleError(res, error, 'setImage');
+  }
+};
+
 /** POST /api/agent/:postId/upload-image — attach a user-uploaded image (multipart). */
 const uploadPostImage = async (req, res) => {
   try {
@@ -370,6 +420,40 @@ const publishCarousel = async (req, res) => {
   }
 };
 
+/**
+ * POST /api/agent/:postId/carousel-pdf — render the carousel (with any unsaved
+ * caption/slide edits from the editor) to a PDF and stream it back as a download.
+ * Does NOT publish or persist — purely produces the same document LinkedIn would get.
+ */
+const downloadCarouselPdf = async (req, res) => {
+  try {
+    const linkedinUserId = getLinkedInUserId(req);
+    const parsed = carouselPublishSchema.parse(req.body);
+    const post = await Post.findOne({ _id: String(req.params.postId), linkedinUserId });
+    if (!post) {
+      res.status(404).json({ success: false, message: 'Post not found.' });
+      return;
+    }
+    if (post.postFormat !== 'carousel') {
+      res.status(400).json({ success: false, message: 'Post is not a carousel.' });
+      return;
+    }
+    // Apply edits in memory only (no save) so the download matches the editor.
+    AgentService.applyCarouselEdits(post, parsed.caption, parsed.slides);
+    const pdf = await AgentService.renderCarouselToPdf(post);
+
+    const safeName = String(post.documentTitle || post.topic || 'carousel')
+      .replace(/[^a-z0-9]+/gi, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 60) || 'carousel';
+    res.set('Content-Type', 'application/pdf');
+    res.set('Content-Disposition', `attachment; filename="${safeName}.pdf"`);
+    res.send(pdf);
+  } catch (error) {
+    handleError(res, error, 'downloadCarouselPdf');
+  }
+};
+
 /** POST /api/agent/:postId/schedule-carousel — schedule a carousel draft for future publishing. */
 const scheduleCarousel = async (req, res) => {
   try {
@@ -387,6 +471,32 @@ const scheduleCarousel = async (req, res) => {
     res.status(200).json({ success: true, message: 'Carousel scheduled.', data: post.toObject() });
   } catch (error) {
     handleError(res, error, 'scheduleCarousel');
+  }
+};
+
+/**
+ * POST /api/agent/analytics/sync — refresh engagement counts for the user's
+ * recent published posts. Always 200; the payload's `available` flag tells the
+ * UI whether LinkedIn actually returned data (graceful when scope is missing).
+ */
+const syncAnalytics = async (req, res) => {
+  try {
+    const linkedinUserId = getLinkedInUserId(req);
+    const result = await AnalyticsService.syncUserPosts(linkedinUserId);
+    res.status(200).json({ success: true, message: 'Analytics synced.', data: result });
+  } catch (error) {
+    handleError(res, error, 'syncAnalytics');
+  }
+};
+
+/** GET /api/agent/best-times — F2 best-time-to-post suggestion (data or heuristic). */
+const getBestTimes = async (req, res) => {
+  try {
+    const linkedinUserId = getLinkedInUserId(req);
+    const data = await AnalyticsService.getBestTimes(linkedinUserId);
+    res.status(200).json({ success: true, data });
+  } catch (error) {
+    handleError(res, error, 'getBestTimes');
   }
 };
 
@@ -466,4 +576,9 @@ module.exports = {
   generateCarousel,
   publishCarousel,
   scheduleCarousel,
+  downloadCarouselPdf,
+  imageVariants,
+  setImage,
+  syncAnalytics,
+  getBestTimes,
 };

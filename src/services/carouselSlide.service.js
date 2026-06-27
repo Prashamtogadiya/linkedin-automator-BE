@@ -82,6 +82,42 @@ const STYLE = {
 
 const accentAt = (st, p, i) => (st.multi ? st.palette[i % st.palette.length] : p.accent);
 
+// Strip markdown/inline emphasis markers the LLM sometimes leaves in slide text
+// (**bold**, *italic*, `code`, __x__, leading "#"/"-"/"•"). Without this, some
+// slides render a literal "**Heading**" while others render "Heading" — which
+// reads as "some headings are bold, some aren't". Now every heading renders in
+// the SAME clean weight-700 face.
+function cleanInline(s) {
+  return String(s ?? '')
+    .replace(/\*\*(.+?)\*\*/g, '$1')   // **bold**
+    .replace(/__(.+?)__/g, '$1')       // __bold__
+    .replace(/(?<!\w)\*(?!\s)(.+?)(?<!\s)\*(?!\w)/g, '$1') // *italic*
+    .replace(/(?<!\w)_(?!\s)(.+?)(?<!\s)_(?!\w)/g, '$1')   // _italic_
+    .replace(/`([^`]+)`/g, '$1')       // `code`
+    .replace(/^\s*#{1,6}\s+/gm, '')    // markdown headings
+    .replace(/^\s*[-•]\s+/gm, '')      // stray list bullets
+    .replace(/\*\*|__|`/g, '')         // any leftover orphan markers
+    .trim();
+}
+
+// Sanitize every text field on a slide before rendering.
+function sanitizeSlide(s) {
+  if (!s || typeof s !== 'object') return s;
+  const out = { ...s };
+  if (out.title != null) out.title = cleanInline(out.title);
+  if (out.body != null) out.body = cleanInline(out.body);
+  if (out.eyebrow != null) out.eyebrow = cleanInline(out.eyebrow);
+  if (Array.isArray(out.bullets)) out.bullets = out.bullets.map(cleanInline);
+  if (out.stat && typeof out.stat === 'object') {
+    out.stat = {
+      ...out.stat,
+      value: out.stat.value != null ? cleanInline(out.stat.value) : out.stat.value,
+      label: out.stat.label != null ? cleanInline(out.stat.label) : out.stat.label,
+    };
+  }
+  return out;
+}
+
 // Approx rendered text width (px) for an Arial run — used to place inline
 // labels and highlighter swashes without overlap.
 const textW = (s, size) => String(s).length * size * 0.55;
@@ -666,7 +702,7 @@ function buildCarouselSlideSvg(slide, { colorTheme = 'dark_tech', brandHandle = 
     p = { ...p, accent: gradientMesh ? G.onDark : G.onLight, accent2: gradientMesh ? G.stops[2] : G.stops[0] };
   }
   const st = STYLE[colorTheme] || STYLE.dark_tech;
-  const s = slide || {};
+  const s = sanitizeSlide(slide || {});
   const kind = s.kind || (index === 0 ? 'cover' : index === total - 1 ? 'cta' : 'content');
 
   let body;

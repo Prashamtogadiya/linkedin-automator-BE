@@ -82,6 +82,13 @@ const PostSchema = new Schema(
     linkedinPostId: {
       type: String,
     },
+    // When the post actually went live. Stable — unlike `updatedAt`, which the
+    // analytics sync bumps on every metrics refresh (that bug made the calendar
+    // pile all published posts onto "today").
+    publishedAt: {
+      type: Date,
+      default: null,
+    },
     errorMessage: {
       type: String,
     },
@@ -96,6 +103,26 @@ const PostSchema = new Schema(
     meshLayout: { type: String, default: 'corners' },
     brandHandle: { type: String, default: null },
     linkedinImageUrn: { type: String, default: null },
+
+    // F1 — LinkedIn engagement metrics (counts only; impressions/CTR are not
+    // available for personal-profile posts via the API). `available:false` means
+    // the sync could not read metrics (scope/permission missing) — UI shows that
+    // honestly rather than implying zero engagement.
+    metrics: {
+      type: new Schema(
+        {
+          likes: { type: Number, default: 0 },
+          comments: { type: Number, default: 0 },
+          shares: { type: Number, default: 0 },
+          available: { type: Boolean, default: false },
+          // 'ok' | 'no_scope' | 'unsupported' | 'error' — drives the UI message.
+          reason: { type: String, default: null },
+          lastSyncedAt: { type: Date, default: null },
+        },
+        { _id: false }
+      ),
+      default: undefined,
+    },
 
     // Anthropic spend attributed to this post (sum of all LLM calls that built it).
     aiCostUsd: { type: Number, default: 0 },

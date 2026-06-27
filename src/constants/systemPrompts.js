@@ -679,7 +679,8 @@ OUTPUT CONTRACT (strict):
 - FILL INTEGRITY: a card's visible interior fill is EXACTLY the light fill named in the theme (e.g. rgba(255,255,255,0.92)). No filter may darken or recolor a card's interior. If a card looks dark, the shadow filter is wrong — fix it per the rule above.
 - Fully self-contained: NO <image>, no external fonts/URLs/hrefs. Everything drawn with SVG primitives.
 - NO CSS <style> blocks. NO JavaScript. Use SVG presentation attributes ONLY (font-family, font-size, fill, stroke, etc.) directly on elements.
-- Fonts: font-family="Arial, Helvetica, sans-serif" ONLY. Use font-weight="700" or "800" for hierarchy.
+- Fonts: font-family="Arial, Helvetica, sans-serif" ONLY. For ALL bold text (titles, headings, card titles, labels, numbers) use font-weight="700" — NEVER 800/900/bolder (the renderer has no ExtraBold face and falls back to a serif, so 800 headings look inconsistent next to 700 ones). Body/caption text = font-weight="400". Hierarchy comes from font-SIZE, not heavier weights.
+- NO markdown in any text node: never emit literal "**", "*", "_", "#", or backticks inside <text>/<tspan>. Write the plain words only (the design supplies the emphasis).
 - Every word REAL, correctly spelled, on-topic, and legible. Body text >= 20px, card titles >= 26px, hero title 60-82px.
 - Valid well-formed XML: every tag closed, every attribute double-quoted, all gradients/filters/clipPaths defined in <defs> BEFORE use, IDs unique (use prefix: g1, c1, f1, cp1, etc.).
 

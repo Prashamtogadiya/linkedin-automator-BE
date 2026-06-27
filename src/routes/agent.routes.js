@@ -23,6 +23,11 @@ const {
   generateCarousel,
   publishCarousel,
   scheduleCarousel,
+  downloadCarouselPdf,
+  imageVariants,
+  setImage,
+  syncAnalytics,
+  getBestTimes,
 } = require('../controllers/agent.controller');
 const { requireAuth, requireLinkedIn } = require('../middleware/auth');
 const { uploadSingleImage } = require('../middleware/upload');
@@ -49,11 +54,16 @@ router.get('/queue', requireAuth, requireLinkedIn, getQueue);
 router.get('/autopilot', requireAuth, requireLinkedIn, getAutopilot);
 router.put('/autopilot', requireAuth, requireLinkedIn, updateAutopilot);
 router.get('/autopilot/pending', requireAuth, requireLinkedIn, getAutopilotPending);
+router.post('/analytics/sync', requireAuth, requireLinkedIn, syncAnalytics);
+router.get('/best-times', requireAuth, requireLinkedIn, getBestTimes);
 
 router.post('/:postId/publish', requireAuth, requireLinkedIn, publish);
 router.post('/:postId/publish-carousel', requireAuth, requireLinkedIn, publishCarousel);
 router.post('/:postId/schedule-carousel', requireAuth, requireLinkedIn, scheduleCarousel);
+router.post('/:postId/carousel-pdf', requireAuth, requireLinkedIn, downloadCarouselPdf);
 router.post('/:postId/regenerate-image', requireAuth, requireLinkedIn, regenerateImage);
+router.post('/:postId/image-variants', requireAuth, requireLinkedIn, imageVariants);
+router.post('/:postId/set-image', requireAuth, requireLinkedIn, setImage);
 router.post('/:postId/upload-image', requireAuth, requireLinkedIn, uploadSingleImage, uploadPostImage);
 router.post('/:postId/schedule', requireAuth, requireLinkedIn, schedule);
 router.patch('/:postId/reschedule', requireAuth, requireLinkedIn, reschedule);

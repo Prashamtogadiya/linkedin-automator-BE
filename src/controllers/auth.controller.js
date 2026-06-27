@@ -376,7 +376,11 @@ const initiateLinkedIn = (req, res) => {
       `?response_type=code` +
       `&client_id=${encodeURIComponent(clientId)}` +
       `&redirect_uri=${encodeURIComponent(redirectUri)}` +
-      `&scope=${encodeURIComponent('openid profile w_member_social')}` +
+      // r_member_social = read social-action counts (likes/comments) for F1 analytics.
+      // Requires the matching product approved on the LinkedIn app; if not granted,
+      // LinkedIn either omits it from consent or returns 403 on read — handled
+      // gracefully (metrics marked unavailable). See linkb/optimize/CREDENTIALS.md.
+      `&scope=${encodeURIComponent('openid profile w_member_social r_member_social')}` +
       `&state=${encodeURIComponent(state)}`;
 
     res.redirect(oauthUrl);

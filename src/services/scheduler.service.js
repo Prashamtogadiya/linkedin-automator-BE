@@ -2,8 +2,10 @@ const { Post } = require('../models/Post');
 const { LinkedInService } = require('./linkedin.service');
 const { applyLinkedInFormatting, AgentService } = require('./agent.service');
 const { AutopilotService } = require('./autopilot.service');
+const { AnalyticsService } = require('./analytics.service');
 
 const TICK_MS = 60 * 1000; // every minute
+const ANALYTICS_MS = 6 * 60 * 60 * 1000; // refresh engagement metrics every 6h
 
 /** Publishes any posts whose scheduled time has arrived. */
 async function publishDuePosts() {
@@ -30,6 +32,7 @@ async function publishDuePosts() {
       post.status = 'PUBLISHED';
       post.linkedinPostId = linkedinPostId;
       if (imageUrn) post.linkedinImageUrn = imageUrn;
+      post.publishedAt = new Date();
       await post.save();
       console.log(`[Scheduler] Published post ${post._id} for user ${post.linkedinUserId}.`);
     } catch (err) {
@@ -80,7 +83,26 @@ function startScheduler() {
 
   const handle = setInterval(tick, TICK_MS);
   console.log('[Scheduler] Post scheduler started (runs every minute).');
-  return handle;
+
+  // F1 — periodic engagement-metrics sync (best-effort; degrades gracefully when
+  // the LinkedIn read scope/product isn't granted). Kicked off once shortly after
+  // boot, then every 6h.
+  let analyticsRunning = false;
+  const analyticsTick = async () => {
+    if (analyticsRunning) return;
+    analyticsRunning = true;
+    try {
+      await AnalyticsService.syncAllDuePosts();
+    } catch (err) {
+      console.error(`[Scheduler] Analytics sync error: ${err.message}`);
+    } finally {
+      analyticsRunning = false;
+    }
+  };
+  setTimeout(analyticsTick, 30 * 1000); // 30s after boot
+  const analyticsHandle = setInterval(analyticsTick, ANALYTICS_MS);
+
+  return { handle, analyticsHandle };
 }
 
 module.exports = { startScheduler };

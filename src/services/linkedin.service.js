@@ -198,12 +198,62 @@ class LinkedInService {
     return { linkedinPostId, imageUrn };
   }
 
+  // LinkedIn rejects/ignores documents over 100MB or with 0 bytes. We cap well
+  // under the hard limit; a carousel PDF should never approach this.
+  static MAX_DOCUMENT_BYTES = 100 * 1024 * 1024;
+
+  /**
+   * Polls a freshly-uploaded document until LinkedIn finishes processing it.
+   *
+   * THIS IS THE FIX FOR THE SILENT-DROP BUG: document processing is async. If we
+   * create the post while the document is still PROCESSING/WAITING_UPLOAD,
+   * LinkedIn publishes the commentary (caption) WITHOUT the document and returns
+   * 201 with no error — the carousel just vanishes. We wait for AVAILABLE first,
+   * and throw (→ post marked FAILED) instead of silently shipping a text-only post.
+   */
+  static async waitForDocumentReady(documentUrn, headers, { attempts = 12, delayMs = 2500 } = {}) {
+    const url = `https://api.linkedin.com/rest/documents/${encodeURIComponent(documentUrn)}`;
+    let lastStatus = 'UNKNOWN';
+    for (let i = 0; i < attempts; i++) {
+      try {
+        const res = await axios.get(url, { headers });
+        lastStatus = res.data?.status || lastStatus;
+        if (lastStatus === 'AVAILABLE') return;
+        // PROCESSING_FAILED is terminal — stop early.
+        if (lastStatus === 'PROCESSING_FAILED') {
+          throw new Error('[LinkedIn] Document processing failed on LinkedIn.');
+        }
+      } catch (err) {
+        // A transient GET error shouldn't abort the wait; only the terminal
+        // PROCESSING_FAILED above is fatal. Log and keep polling.
+        if (err.message && err.message.includes('processing failed')) throw err;
+        console.warn(`[LinkedIn] Document status check ${i + 1}/${attempts} errored: ${err.message}`);
+      }
+      await new Promise((r) => setTimeout(r, delayMs));
+    }
+    throw new Error(
+      `[LinkedIn] Document not ready after ${attempts} checks (last status: ${lastStatus}). ` +
+        'Aborting publish so the carousel is not posted as a caption-only text post.'
+    );
+  }
+
   /**
    * Uploads a PDF via the Documents API (2-step initializeUpload → PUT) and
    * publishes a document ("carousel") post. Uses the same w_member_social scope
    * as image posts. Returns { linkedinPostId, documentUrn }.
    */
   static async publishDocumentPost(content, linkedinUserId, pdfBuffer, title = 'Carousel') {
+    // Guard against a corrupt/empty render silently producing a caption-only post.
+    if (!Buffer.isBuffer(pdfBuffer) || pdfBuffer.length === 0) {
+      throw new Error('[LinkedIn] Carousel PDF is empty — render produced no document. Aborting publish.');
+    }
+    if (pdfBuffer.length > LinkedInService.MAX_DOCUMENT_BYTES) {
+      throw new Error(
+        `[LinkedIn] Carousel PDF is ${(pdfBuffer.length / 1024 / 1024).toFixed(1)}MB, over the ` +
+          `${LinkedInService.MAX_DOCUMENT_BYTES / 1024 / 1024}MB document limit. Aborting publish.`
+      );
+    }
+
     const accessToken = await LinkedInService.refreshAccessToken(linkedinUserId);
     const tokenDoc = await Token.findOne({ linkedinUserId });
     if (!tokenDoc) throw new Error('[LinkedIn] No stored token found for user. Cannot publish.');
@@ -222,15 +272,28 @@ class LinkedInService {
       { headers }
     );
     const { uploadUrl, document: documentUrn } = initResponse.data.value;
+    if (!uploadUrl || !documentUrn) {
+      throw new Error('[LinkedIn] Document upload init returned no uploadUrl/URN.');
+    }
 
-    // Step 2: PUT the PDF bytes to the pre-signed URL
-    await axios.put(uploadUrl, pdfBuffer, {
+    // Step 2: PUT the PDF bytes to the pre-signed URL. Validate the status code
+    // explicitly — a non-2xx here previously slipped through and left us creating
+    // a post against a document that was never stored.
+    const putRes = await axios.put(uploadUrl, pdfBuffer, {
       headers: { 'Content-Type': 'application/octet-stream' },
       maxBodyLength: Infinity,
       maxContentLength: Infinity,
+      // Don't let axios throw on its own — we want a clear, attributable error.
+      validateStatus: () => true,
     });
+    if (putRes.status < 200 || putRes.status >= 300) {
+      throw new Error(`[LinkedIn] Document byte upload failed (HTTP ${putRes.status}).`);
+    }
 
-    // Step 3: create the post referencing the uploaded document
+    // Step 2.5 (THE FIX): wait until LinkedIn reports the document AVAILABLE.
+    await LinkedInService.waitForDocumentReady(documentUrn, headers);
+
+    // Step 3: create the post referencing the now-processed document
     const body = {
       author: tokenDoc.linkedInPersonUrn,
       lifecycleState: 'PUBLISHED',

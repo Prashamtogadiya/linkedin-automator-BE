@@ -23,13 +23,17 @@ const startServer = async () => {
   }
 };
 
-// Surface unhandled failures instead of dying silently under PM2
+// Surface unhandled failures instead of dying silently.
 process.on('unhandledRejection', (reason) => {
   console.error('[Server] Unhandled promise rejection:', reason);
 });
 process.on('uncaughtException', (error) => {
   console.error('[Server] Uncaught exception:', error);
-  process.exit(1);
+  // In production (PM2) exit so the supervisor restarts a clean process. In dev
+  // `node --watch` would otherwise treat the exit as a restart trigger — making
+  // the server look like it "restarts itself" on an action AND scrolling the real
+  // stack out of view. Stay alive in dev so the error above is visible to debug.
+  if (process.env.NODE_ENV === 'production') process.exit(1);
 });
 
 startServer();

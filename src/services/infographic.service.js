@@ -118,6 +118,31 @@ const esc = (s) =>
   normalizeStyledUnicode(s)
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
+// Strip markdown emphasis markers the LLM leaves in content JSON. Without this,
+// some headings/labels render a literal "**X**" while others render "X" — which
+// looks like inconsistent bolding across the infographic's boxes.
+function cleanInline(s) {
+  return String(s ?? '')
+    .replace(/\*\*(.+?)\*\*/g, '$1')
+    .replace(/__(.+?)__/g, '$1')
+    .replace(/(?<!\w)\*(?!\s)(.+?)(?<!\s)\*(?!\w)/g, '$1')
+    .replace(/(?<!\w)_(?!\s)(.+?)(?<!\s)_(?!\w)/g, '$1')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/\*\*|__|`/g, '');
+}
+
+// Recursively clean all string fields of the LLM content object before render.
+function sanitizeContent(v) {
+  if (typeof v === 'string') return cleanInline(v);
+  if (Array.isArray(v)) return v.map(sanitizeContent);
+  if (v && typeof v === 'object') {
+    const out = {};
+    for (const k of Object.keys(v)) out[k] = sanitizeContent(v[k]);
+    return out;
+  }
+  return v;
+}
+
 function wrap(text, maxChars, maxLines = 2) {
   const words = String(text ?? '').trim().split(/\s+/).filter(Boolean);
   const all = [];
@@ -554,8 +579,10 @@ function buildDevPosterSvg(c) {
 }
 
 function buildInfographicSvg(content, themeKey = 'dark_tech', gradientPreset = 'indigo') {
-  if (themeKey === 'dev_poster') return buildDevPosterSvg(content || {});
-  const c = content || {};
+  // Strip markdown markers from all content strings so headings render uniformly.
+  content = sanitizeContent(content || {});
+  if (themeKey === 'dev_poster') return buildDevPosterSvg(content);
+  const c = content;
   const sketch = themeKey === 'sketch_notes';
   const grid = themeKey === 'grid_light';
   const gradientMesh = themeKey === 'gradient_mesh';

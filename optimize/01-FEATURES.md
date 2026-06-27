@@ -16,7 +16,16 @@ Current capabilities (baseline — already built, do NOT re-list as features):
 
 ## Tier 1 — High value, low/medium effort
 
-### F1. Post analytics & engagement sync
+### F1. Post analytics & engagement sync — ✅ DONE (built; live data needs a LinkedIn product approval)
+**Status:** Implemented end-to-end with graceful degradation.
+- **Scope:** `auth.controller.js` now requests `openid profile w_member_social r_member_social`.
+- **Model:** `Post.metrics` subdoc `{ likes, comments, shares, available, reason, lastSyncedAt }`.
+- **Service:** `analytics.service.js` — `fetchSocialActionCounts` (GET `/rest/socialActions/{urn}` → likes + comments), `syncPost`, `syncUserPosts`, `syncAllDuePosts`, plus F2 `getBestTimes`. Failures are classified (`no_scope` / `unsupported` / `error`) and stored, never thrown.
+- **Scheduler:** background sync every 6h (+30s after boot) via `scheduler.service.js`.
+- **API:** `POST /agent/analytics/sync` (manual), `GET /agent/best-times`. History returns `metrics`.
+- **UI:** History → "Sync analytics" button; each published post shows likes/comments **or** an honest "unavailable" message (with the reason). Impressions are explicitly noted as LinkedIn-only.
+- **Cred gating:** likes/comments only appear once `r_member_social` is approved on the LinkedIn app **and** the user reconnects LinkedIn (see `CREDENTIALS.md`). Until then everything runs and shows "unavailable" — no crash, no fabricated numbers. **Impressions/CTR remain impossible** for personal profiles (LinkedIn platform limit).
+
 **What:** Pull each published post's real LinkedIn metrics (impressions, likes, comments, reshares, CTR) and show them on the dashboard + per-post.
 
 **Why:** Right now the app is "fire and forget" — we generate and publish but never learn what worked. Engagement data closes the loop: it lets the user (and later, the model) double down on topics/formats that perform. This is the single biggest product gap for a "content engine".
@@ -38,7 +47,9 @@ Current capabilities (baseline — already built, do NOT re-list as features):
 
 ---
 
-### F2. "Best time to post" recommendation
+### F2. "Best time to post" recommendation — ✅ DONE
+**Status:** Implemented in `analytics.service.js#getBestTimes` + `GET /agent/best-times`. Aggregates the user's engaged posts by weekday/hour (likes+comments) once there are ≥4 data points; otherwise returns the static heuristic (Tue–Thu ~9 AM). Surfaced as a **"Best time:"** hint in the schedule panel of `PostReviewEditor` (fetched lazily when the user enters schedule mode). Works immediately on the heuristic; sharpens automatically as F1 data accrues.
+
 **What:** Suggest optimal publish times per user, derived from their own engagement history (F1) or sensible defaults until enough data exists.
 
 **Why:** Posting time materially affects reach. Users currently guess. Pairs naturally with the existing scheduler + autopilot.
@@ -53,7 +64,9 @@ Current capabilities (baseline — already built, do NOT re-list as features):
 
 ---
 
-### F3. Content calendar with drag-and-drop
+### F3. Content calendar with drag-and-drop — ✅ DONE
+**Status:** Implemented in `linkf/src/app/calendar/page.tsx` using native HTML5 drag-and-drop (no new dependency). Scheduled post chips are `draggable`; dropping on a day cell reschedules via the existing `reschedulePost` endpoint, **keeping the original time-of-day** and only changing the date. Past-day drops are rejected with a toast; the hovered day highlights as a drop target. Published/draft chips are not draggable.
+
 **What:** Upgrade `linkf/src/app/calendar/page.tsx` to a true calendar where scheduled posts can be dragged to new slots (calls existing `reschedule`).
 
 **Why:** The queue is a list; a calendar is the natural mental model for planning a week/month of content. Low backend cost — reschedule already exists.
@@ -115,7 +128,14 @@ Current capabilities (baseline — already built, do NOT re-list as features):
 
 ---
 
-### F7. A/B variant generation
+### F7. A/B variant generation — ✅ DONE (text post, carousel, image; user-toggled)
+**Status:** Implemented across all three surfaces, each with an explicit user toggle (default = single, so no extra cost unless opted in):
+- **Text post** (`GenerateForm` + `generate/page.tsx`): a "Variants" selector (Single / 2 / 3). N drafts are generated in parallel (`Promise.allSettled`), shown as Variant A/B/C tabs; the chosen one is kept on publish/schedule and the others are deleted. Cost note shown in-UI (N× generation, credit on Claude).
+- **Carousel** (`carousel/page.tsx`): same "Variants" selector → N decks → deck tabs; regenerate replaces only the active deck; unpicked decks deleted on publish/schedule/discard.
+- **Image** (`PostReviewEditor` + new backend): a "Variants" panel lets the user **pick up to 3 distinct themes to compare** (one cover per theme → genuinely different looks, fixing the "all variants looked the same" issue), OR pick a single theme and generate **N variations of it**. Candidates are produced **without committing** (`POST /:postId/image-variants` → `AgentService.generateImageVariants`, accepts `themes[]` or `count`), shown as a labelled thumbnail grid; clicking one commits it and adopts that theme (`POST /:postId/set-image` → `setPostImage`). Spend tracked at generation time.
+
+**Known cost/cleanup caveat:** unpicked image variants stay on Google Drive (small storage leak; not referenced by any post). Unpicked text/carousel drafts are deleted client-side best-effort. A future Drive GC pass could reclaim orphaned variant images.
+
 **What:** Generate 2–3 variants of a post (different hooks/angles) in one go; user picks the winner.
 
 **Why:** First draft is rarely the best. Variants give choice without re-running the whole flow N times manually. Synergizes with the existing `generateHooks` tool.
@@ -224,20 +244,66 @@ Current capabilities (baseline — already built, do NOT re-list as features):
 
 ## Quick-reference matrix
 
-| # | Feature | Tier | Complexity | Time | Key dependency |
-|---|---------|------|-----------|------|----------------|
-| F1 | Post analytics sync | 1 | 3 | 2–3 d | LinkedIn analytics scope |
-| F2 | Best-time-to-post | 1 | 2 | 1 d | F1 |
-| F3 | Drag-drop calendar | 1 | 2 | 1–1.5 d | — |
-| F4 | First-comment automation | 1 | 2 | 1 d | LinkedIn social actions |
-| F5 | Multi-LinkedIn accounts | 1 | 4 | 3–4 d | auth/JWT refactor |
-| F6 | Job queue (BullMQ) | 2 | 4 | 1 d | Redis |
-| F7 | A/B variants | 2 | 3 | 1.5–2 d | credit cost |
-| F8 | Brand voice profiles | 2 | 3 | 2 d | — |
-| F9 | Topic bank / series | 2 | 3 | 2 d | — |
-| F10 | Carousel slide editor | 2 | 3 | 2–3 d | Drive, render pool |
-| F11 | Multi-platform publish | 3 | 5 | 1–2 wk | per-platform OAuth |
-| F12 | Self-improving loop | 3 | 5 | 1–2 wk | F1 |
-| F13 | Teams / workspaces | 3 | 5 | 1–2 wk | authz refactor |
+| # | Feature | Tier | Complexity | Time | Key dependency | Status |
+|---|---------|------|-----------|------|----------------|--------|
+| F1 | Post analytics sync | 1 | 3 | 2–3 d | LinkedIn analytics scope | ✅ done (data needs cred) |
+| F2 | Best-time-to-post | 1 | 2 | 1 d | F1 | ✅ done |
+| F3 | Drag-drop calendar | 1 | 2 | 1–1.5 d | — | ✅ done |
+| F4 | First-comment automation | 1 | 2 | 1 d | LinkedIn social actions | ⬜ |
+| F5 | Multi-LinkedIn accounts | 1 | 4 | 3–4 d | auth/JWT refactor | ⬜ |
+| F6 | Job queue (BullMQ) | 2 | 4 | 1 d | Redis | ⬜ |
+| F7 | A/B variants | 2 | 3 | 1.5–2 d | credit cost | ✅ done |
+| F8 | Brand voice profiles | 2 | 3 | 2 d | — | ⬜ |
+| F9 | Topic bank / series | 2 | 3 | 2 d | — | ⬜ |
+| F10 | Carousel slide editor | 2 | 3 | 2–3 d | Drive, render pool | ⬜ |
+| F11 | Multi-platform publish | 3 | 5 | 1–2 wk | per-platform OAuth | ⬜ |
+| F12 | Self-improving loop | 3 | 5 | 1–2 wk | F1 | ⬜ |
+| F13 | Teams / workspaces | 3 | 5 | 1–2 wk | authz refactor | ⬜ |
+
+**Legend:** ✅ done · 🟡 in progress (started, blocked/deferred) · ⬜ not started.
 
 **Recommended order:** F1 → F2 → F4 → F3 (close the engagement loop + cheap wins) → F8 → F7 (quality) → F6 (scale, also in optimizations) → F10 → then the Tier 3 bets based on whether the product goes B2C-growth (F12) or B2B (F13/F5/F11).
+
+---
+
+## Session changelog (bug fix + download)
+
+### BUGFIX — carousel publishes caption only, no error (silent drop)
+**Symptom (reported):** once, a carousel's caption posted to LinkedIn but the document (slides) did not, and **no error surfaced** — suspected network or size issue swallowed silently.
+
+**Root cause:** `LinkedInService.publishDocumentPost` (in `linkedin.service.js`) did `initializeUpload → PUT bytes → create post` with **no wait for document processing**. LinkedIn processes uploaded documents asynchronously. If the post is created while the document is still `PROCESSING` / `WAITING_UPLOAD`, LinkedIn publishes the **commentary (caption) without the media** and returns `201` with no error. The carousel just vanishes. A 0-byte / corrupt render or an over-limit PDF produced the same silent text-only post.
+
+**Fix (`linkedin.service.js`):**
+1. **Validate the PDF before upload** — reject empty (non-Buffer / 0-byte) and over-limit (>100 MB) buffers with a clear error → post is marked `FAILED`, not silently text-only.
+2. **Validate the PUT** — `validateStatus: () => true` + explicit non-2xx check, so a failed byte upload throws instead of slipping through.
+3. **Wait for `AVAILABLE`** — new `waitForDocumentReady()` polls `GET /rest/documents/{urn}` (12 × 2.5s) until status is `AVAILABLE` before creating the post. Terminal `PROCESSING_FAILED` aborts early; timeout throws. **This is the core fix** — the post is only created once LinkedIn confirms the document is ready, so the carousel can never be dropped silently again.
+
+Render output is always a `Buffer` (`renderPool` wraps every result in `toBuf`), so the Buffer guard never false-fails.
+
+### FEATURE — download generated image / carousel PDF
+- **Cover image** (`PostReviewEditor`): a **Download** button on the cover image fetches the Drive bytes via the backend proxy and saves with the correct extension inferred from the real MIME type (`downloadDriveImage` in `api.ts`).
+- **Carousel PDF** (`carousel/page.tsx`): a **Download PDF** button renders the deck (with current unsaved caption/slide edits) server-side and streams it back as `application/pdf` attachment — the *same* document that would be published. New endpoint `POST /:postId/carousel-pdf` → `downloadCarouselPdf` controller → `AgentService.renderCarouselToPdf` (no publish, no persist).
+
+---
+
+## LinkedIn policy / ToS compliance review
+
+Scope: does anything in this project violate LinkedIn's Terms, API Terms, or Professional Community Policies? Reviewed the publish path, OAuth, automation (autopilot/scheduler), and the new features above.
+
+### ✅ Compliant — built on the official API the intended way
+- **All publishing uses the official LinkedIn REST API** (`/rest/posts`, `/rest/images`, `/rest/documents`) with proper OAuth 2.0 (`w_member_social`) and member consent. No scraping, no headless-browser automation, no unofficial endpoints — these are the practices LinkedIn actually bans.
+- **Posting on the member's own behalf, with their token.** Autopilot/scheduler publish to the connecting user's own profile only. This is the supported use case for `w_member_social`.
+- **F7 variants / F3 calendar / downloads** introduce no new LinkedIn calls except the carousel document-status GET (an official, documented endpoint) — all compliant.
+- **Tokens stored encrypted**; refresh handled per LinkedIn's OAuth flow.
+
+### ⚠️ Watch items — allowed, but stay inside the lines
+1. **Automated / scheduled publishing (autopilot auto-publish).** Publishing via API on a schedule is permitted, BUT LinkedIn's Professional Community Policies prohibit **spam, inauthentic, and high-volume automated content**. Keep autopilot frequency human-realistic (the current per-user daily-ish cadence is fine); do **not** add high-frequency bulk posting. Auto-published AI content should still be the user's genuine voice/decision.
+2. **AI-generated content authenticity.** LinkedIn allows AI-assisted content but expects it to be authentic and not misleading. The existing content-quality guard (no fabricated stats — see project memory) is also a *policy* safeguard, not just quality. Keep it.
+3. **`r_member_social` for F1 (next session).** Reading social actions is allowed **only** with the granted scope + product approval + member consent. Do not attempt to infer/scrape metrics the API doesn't return. Impressions for personal posts must remain "unavailable", never estimated-and-presented-as-real.
+4. **Rate limits.** The new document-status polling adds GETs per carousel publish (≤12). Well within limits, but if carousel volume grows, respect LinkedIn's throttling (back off on 429).
+5. **First-comment automation (F4, not built).** When built, auto-commenting is supported via social-actions API but is exactly the kind of feature LinkedIn watches for spam — keep it opt-in and one comment per post.
+
+### ❌ Do not build
+- Auto-liking / auto-following / auto-connecting / auto-DMing other members, scraping profiles or feeds, or any engagement automation toward **other** users' content. These violate the User Agreement and the API Terms and risk app/account bans. Nothing in the current codebase does this — keep it that way.
+
+**Verdict:** Current project (incl. this session's changes) is within LinkedIn policy. The only live caution is keeping autopilot volume/authenticity human-realistic, and gating F1 behind real scope/consent rather than fabricated metrics.
