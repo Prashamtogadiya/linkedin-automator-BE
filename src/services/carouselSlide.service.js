@@ -52,6 +52,7 @@ const PALETTES = {
   gradient_aurora:{ bg: '#ffffff', bg2: '#faf7fd', fg: '#1a1330', accent: '#6d28d9', accent2: '#a855f7', muted: '#7c7391', dark: false },
   sketch_notes:  { bg: '#fdfcf7', bg2: '#f7f4ea', fg: '#1f2937', accent: '#2563eb', accent2: '#16a34a', muted: '#6b7280', dark: false },
   cartoon_doodle:{ bg: '#ffffff', bg2: '#f3f4f6', fg: '#111827', accent: '#16a34a', accent2: '#2563eb', muted: '#6b7280', dark: false },
+  dev_poster:    { bg: '#ffffff', bg2: '#f4f6fb', fg: '#0f1734', accent: '#4f46e5', accent2: '#ec4899', muted: '#64748b', dark: false },
 };
 
 const SKETCH_MARKERS = ['#2563eb', '#16a34a', '#dc2626', '#d97706', '#7c3aed'];
@@ -76,6 +77,7 @@ const STYLE = {
   gradient_aurora:{ rx: 20, sq: false, multi: false, rule: false },
   sketch_notes:  { rx: 16, sq: false, multi: false, rule: false },
   cartoon_doodle:{ rx: 22, sq: false, multi: false, rule: false },
+  dev_poster:    { rx: 14, sq: false, multi: true,  rule: false, palette: ['#4f46e5', '#ec4899', '#10b981', '#8b5cf6'] },
 };
 
 const accentAt = (st, p, i) => (st.multi ? st.palette[i % st.palette.length] : p.accent);
@@ -242,10 +244,13 @@ function gradientAuroraSlideDefs(G) {
 function gradientAuroraSlideBg(G, index, total, layout = 'corners') {
   const blob = (fx, fy, r, id, o) =>
     `<circle cx="${(SIZE * fx).toFixed(1)}" cy="${(SIZE * fy).toFixed(1)}" r="${r}" fill="url(#${id})" opacity="${o}"/>`;
-  const rot = index % 3; // rotate the stop->blob assignment per slide
-  const id0 = `gmb${rot % 3}`;
-  const id1 = `gmb${(rot + 1) % 3}`;
-  const id2 = `gmb${(rot + 2) % 3}`;
+  // Monochrome mesh: EVERY blob uses the chosen primary color (G.stops[0] →
+  // gmb0). No per-slide rotation, so the page reads as ONE color on every slide
+  // (cover → cta), never a per-slide mixture. Depth comes from placement +
+  // opacity, not hue.
+  const id0 = 'gmb0';
+  const id1 = 'gmb0';
+  const id2 = 'gmb0';
   const R = AURORA.blobR;
   const isCover = index === 0;
   // dot block (lower-left corner) + dot column (mid-left) — reference motifs.
@@ -460,9 +465,28 @@ function titleBlock(out, p, sketch, text, x, baseline, size, maxChars, maxLines,
     lines.forEach((ln, i) => out.push(highlighter(x, baseline + i * lh, textW(ln, size), size, p.accent)));
   }
   out.push(
-    `<text x="${x}" y="${baseline}" font-family="${FONT}" font-size="${size}" font-weight="800" fill="${color}">${tspans(lines, x, '1.12em')}</text>`
+    // weight 700 (not 800): resvg has no Arial ExtraBold face and silently falls
+    // back to a serif at 800 — 700 matches the installed Arial Bold (sans) so the
+    // whole heading renders in one consistent bold-sans face.
+    `<text x="${x}" y="${baseline}" font-family="${FONT}" font-size="${size}" font-weight="700" fill="${color}">${tspans(lines, x, '1.12em')}</text>`
   );
   return baseline + (lines.length - 1) * lh;
+}
+
+// Fit a free-form paragraph into a box WITHOUT truncating: try the largest font
+// size whose word-wrap fits availH; fall back to the min size (more lines) so it
+// never hard-cuts with an "…". Returns { lines, size } for direct rendering.
+function fitParagraph(text, { maxW, availH, max, min = 20, lhFactor = 1.36, charW = 0.55 }) {
+  const t = String(text ?? '').trim();
+  if (!t) return { lines: [], size: max };
+  for (let size = max; size >= min; size -= 2) {
+    const maxChars = Math.max(8, Math.floor(maxW / (size * charW)));
+    const lines = wrap(t, maxChars, Infinity); // Infinity → wrap returns all lines, no '…'
+    if (lines.length * size * lhFactor <= availH) return { lines, size };
+  }
+  const size = min;
+  const maxChars = Math.max(8, Math.floor(maxW / (size * charW)));
+  return { lines: wrap(t, maxChars, Infinity), size };
 }
 
 // ── COVER (slide 1): the hook. Big title + subtitle, no bullets. ─────────────
@@ -483,10 +507,11 @@ function renderCover(p, st, sketch, { title, body, eyebrow }) {
   // Title underline (skip for sketch — highlighter already does the job).
   if (!sketch) out.push(titleRule(p, st, PAD, titleEnd + 30, p.accent));
   y = titleEnd + 84;
-  const subLines = wrap(body, 42, 4);
-  if (subLines.length) {
+  // Auto-fit the subtitle so a long hook shrinks to fit instead of truncating.
+  const sub = fitParagraph(body, { maxW: SIZE - PAD * 2, availH: CONTENT_BOTTOM - y, max: 34, min: 22, lhFactor: 1.4 });
+  if (sub.lines.length) {
     out.push(
-      `<text x="${PAD}" y="${y}" font-family="${FONT}" font-size="34" font-weight="400" fill="${p.muted}">${tspans(subLines, PAD, '1.4em')}</text>`
+      `<text x="${PAD}" y="${y}" font-family="${FONT}" font-size="${sub.size}" font-weight="400" fill="${p.muted}">${tspans(sub.lines, PAD, '1.4em')}</text>`
     );
   }
   return out.join('');
@@ -579,12 +604,15 @@ function renderCta(p, st, sketch, { title, body, icon, brandHandle, brandHandleT
   if (!sketch) out.push(titleRule(p, st, PAD, titleEnd + 28, p.accent));
   let y = titleEnd + 80;
 
-  const bodyLines = wrap(body, 36, 4);
-  if (bodyLines.length) {
+  // Auto-fit the CTA copy so a long sign-off shrinks to fit (above the brand
+  // pill) instead of getting truncated with an "…" on the final slide.
+  const bodyAvailH = (CONTENT_BOTTOM - y) - (brandHandle ? 96 : 0);
+  const bodyFit = fitParagraph(body, { maxW: SIZE - PAD * 2, availH: bodyAvailH, max: 36, min: 22, lhFactor: 1.36 });
+  if (bodyFit.lines.length) {
     out.push(
-      `<text x="${PAD}" y="${y}" font-family="${FONT}" font-size="36" font-weight="500" fill="${p.accent}">${tspans(bodyLines, PAD, '1.36em')}</text>`
+      `<text x="${PAD}" y="${y}" font-family="${FONT}" font-size="${bodyFit.size}" font-weight="500" fill="${p.accent}">${tspans(bodyFit.lines, PAD, '1.36em')}</text>`
     );
-    y += (bodyLines.length - 1) * (36 * 1.36) + 78;
+    y += (bodyFit.lines.length - 1) * (bodyFit.size * 1.36) + 78;
   }
 
   if (brandHandle && y < CONTENT_BOTTOM - 60) {

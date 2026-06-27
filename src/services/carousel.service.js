@@ -16,6 +16,7 @@ const PALETTES = {
   grid_light: { bg: '#ffffff', fg: '#111827', accent: '#1a1a1a', muted: '#6b7280' },
   sketch_notes: { bg: '#fdfcf7', fg: '#1f2937', accent: '#2563eb', muted: '#6b7280' },
   cartoon_doodle: { bg: '#ffffff', fg: '#111827', accent: '#16a34a', muted: '#6b7280' },
+  dev_poster: { bg: '#ffffff', fg: '#0f1734', accent: '#4f46e5', muted: '#64748b' },
 };
 
 const SIZE = 1080; // square slides

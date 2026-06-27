@@ -9,6 +9,7 @@ const {
   COMBINED_WRITER_SYSTEM_PROMPT,
   getPostTypeDirective,
   INFOGRAPHIC_CONTENT_SYSTEM_PROMPT,
+  DEV_POSTER_CONTENT_SYSTEM_PROMPT,
   WRITER_SYSTEM_PROMPT,
   CRITIC_SYSTEM_PROMPT,
   HUMANIZER_SYSTEM_PROMPT,
@@ -686,9 +687,13 @@ class AgentService {
         // JSON-only output, give a generous token budget (hidden reasoning eats
         // some), and retry once with a stricter re-ask before giving up to the
         // diffusion fallback. Feed the full post so the cards/flow stay specific.
+        // dev_poster needs the richer multi-zone schema (intro/structure/code/
+        // comparison/table/checklist) + a bigger token budget to emit it all.
+        const isDevPoster = colorTheme === 'dev_poster';
         const jsonSystem =
-          INFOGRAPHIC_CONTENT_SYSTEM_PROMPT +
+          (isDevPoster ? DEV_POSTER_CONTENT_SYSTEM_PROMPT : INFOGRAPHIC_CONTENT_SYSTEM_PROMPT) +
           '\n\nYou are running on an open model: output ONLY the JSON object — the FIRST character must be "{" and the LAST character must be "}". No <think>, no reasoning, no preamble, no explanation, no markdown code fences.';
+        const jsonMaxTokens = isDevPoster ? 4200 : 2600;
         const jsonUser = `Topic: ${topic}\n\nPost:\n${firstParagraph}`;
 
         let content = null;
@@ -702,7 +707,7 @@ class AgentService {
               attempt === 0
                 ? jsonUser
                 : `${jsonUser}\n\nYour previous reply was not valid JSON. Return ONLY the JSON object described above — start with "{" and end with "}", nothing else.`,
-            maxTokens: 2600,
+            maxTokens: jsonMaxTokens,
           });
           const jc = await CreditService.recordUsage(jsonResult.model, jsonResult.usage);
           imgCostUsd += jc.cost;

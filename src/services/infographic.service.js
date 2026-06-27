@@ -36,6 +36,9 @@ const PALETTES = {
   gradient_geo: { dark: false, bg: '#ffffff', bg2: '#faf8ff', accent: '#6d28d9', accent2: '#ec4899' },
   gradient_aurora:{ dark: false, bg: '#ffffff', bg2: '#faf7fd', accent: '#6d28d9', accent2: '#a855f7' },
   sketch_notes: { dark: false, bg: '#fdfcf7', bg2: '#f7f4ea', accent: '#2563eb', accent2: '#16a34a' },
+  // Dev Poster — clean white developer cheat-sheet (matches the JWT / Web3
+  // reference posters): white body, navy headings, multi-color section accents.
+  dev_poster:   { dark: false, bg: '#ffffff', bg2: '#f4f6fb', accent: '#4f46e5', accent2: '#ec4899' },
 };
 
 // Per-theme design language. multi → cards/flow cycle a color set (mind-map);
@@ -57,6 +60,7 @@ const THEME_STYLE = {
   gradient_geo: { rx: 16, glow: false, multi: false, palette: ['#6d28d9'], border: '#ece8f5', borderW: 1.2 },
   gradient_aurora:{ rx: 20, glow: false, multi: false, palette: ['#6d28d9'], border: '#eee9f3', borderW: 1.2 },
   sketch_notes: { rx: 14, glow: false, multi: true,  palette: ['#2563eb', '#16a34a', '#dc2626', '#d97706', '#7c3aed'] },
+  dev_poster:   { rx: 14, glow: false, multi: true,  palette: ['#4f46e5', '#ec4899', '#10b981', '#8b5cf6'], border: '#e6e8f0', borderW: 1.3 },
 };
 
 const MARKERS = THEME_STYLE.sketch_notes.palette;
@@ -77,8 +81,41 @@ function palette(themeKey) {
         ink: '#0f172a', inkText: '#f8fafc', onAccent: '#ffffff' };
 }
 
+// Unicode "math sans-serif bold" glyphs are injected for LinkedIn-feed emphasis
+// (see toBoldUnicode in agent.service). They have no Arial face, so resvg falls
+// back to a serif for them — a heading that mixes them with plain ASCII renders
+// half bold-sans, half serif. Map them back to ASCII so the SVG font-weight is
+// the ONLY thing styling weight, and every glyph renders in the same face.
+// Hole-free Mathematical-Alphanumeric blocks (bold / sans / sans-bold / sans-
+// italic / sans-bold-italic / monospace). Each entry: [start, span, asciiBase].
+// Serif-italic / script / fraktur / double-struck have BMP holes, so they are
+// skipped rather than risk a wrong mapping.
+const STYLED_BLOCKS = [
+  [0x1d400, 26, 65], [0x1d41a, 26, 97], [0x1d7ce, 10, 48], // bold A-Z a-z 0-9
+  [0x1d5a0, 26, 65], [0x1d5ba, 26, 97], [0x1d7e2, 10, 48], // sans
+  [0x1d5d4, 26, 65], [0x1d5ee, 26, 97], [0x1d7ec, 10, 48], // sans bold (toBoldUnicode)
+  [0x1d608, 26, 65], [0x1d622, 26, 97],                     // sans italic
+  [0x1d63c, 26, 65], [0x1d656, 26, 97],                     // sans bold italic
+  [0x1d670, 26, 65], [0x1d68a, 26, 97], [0x1d7f6, 10, 48],  // monospace
+];
+
+function normalizeStyledUnicode(s) {
+  let out = '';
+  for (const ch of String(s ?? '')) {
+    const cp = ch.codePointAt(0);
+    let mapped = null;
+    if (cp >= 0x1d400 && cp <= 0x1d7ff) {
+      for (const [start, span, base] of STYLED_BLOCKS) {
+        if (cp >= start && cp < start + span) { mapped = String.fromCharCode(base + (cp - start)); break; }
+      }
+    }
+    out += mapped ?? ch;
+  }
+  return out;
+}
+
 const esc = (s) =>
-  String(s ?? '')
+  normalizeStyledUnicode(s)
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 function wrap(text, maxChars, maxLines = 2) {
@@ -230,13 +267,16 @@ function gradientAuroraDefs(G) {
 function gradientAuroraBg(W, H, G) {
   const disc = (fx, fy, r, c, o) =>
     `<circle cx="${(W * fx).toFixed(1)}" cy="${(H * fy).toFixed(1)}" r="${r}" fill="${c}" opacity="${o}"/>`;
+  // Monochrome mesh: every control disc uses the chosen primary color (G.stops[0])
+  // so the field reads as ONE hue — matches the carousel's single-color mesh.
+  const a = G.stops[0];
   const mesh =
-    disc(0.04, 0.02, 640, G.stops[0], 0.9) + // top-left
-    disc(1.0, 0.03, 640, G.stops[2], 0.9) +  // top-right
-    disc(0.98, 0.5, 600, G.stops[1], 0.8) +  // mid-right
-    disc(0.92, 1.0, 660, G.stops[0], 0.86) + // bottom-right
-    disc(0.04, 1.0, 660, G.stops[1], 0.86) + // bottom-left
-    disc(0.5, 0.5, 640, G.stops[2], 0.66);   // center bind
+    disc(0.04, 0.02, 640, a, 0.9) + // top-left
+    disc(1.0, 0.03, 640, a, 0.9) +  // top-right
+    disc(0.98, 0.5, 600, a, 0.8) +  // mid-right
+    disc(0.92, 1.0, 660, a, 0.86) + // bottom-right
+    disc(0.04, 1.0, 660, a, 0.86) + // bottom-left
+    disc(0.5, 0.5, 640, a, 0.66);   // center bind
   return (
     `<rect width="${W}" height="${H}" fill="#ffffff"/>` +
     `<g filter="url(#gmesh)">${mesh}</g>` +
@@ -245,13 +285,284 @@ function gradientAuroraBg(W, H, G) {
   );
 }
 
+// ---------------------------------------------------------------------------
+// DEV POSTER — a DENSE, multi-zone developer cheat-sheet poster (modelled on the
+// reference posters linkb/docs/first.jpeg + second.jpeg). Unlike the generic
+// buildInfographicSvg (5 fixed zones), this draws the rich structures those
+// posters use: a navy masthead, an intro + STRUCTURE zone with colored header
+// pills and monospace CODE blocks, a two-panel COMPARISON (pros/cons), a
+// horizontal FLOW strip, a TABLE + CHECKLIST row, and a navy footer callout.
+// Every section is OPTIONAL with graceful fallback, and the canvas HEIGHT grows
+// to fit the content (no truncation, no overlap — y advances section by section).
+// ---------------------------------------------------------------------------
+function buildDevPosterSvg(c) {
+  const W = 1200, PAD = 56, innerW = W - PAD * 2;
+  const FONT = 'Arial, Helvetica, sans-serif';
+  const MONO = "Consolas, 'DejaVu Sans Mono', 'Liberation Mono', monospace";
+  const NAVY = '#0f1734', BODY = '#475569', MUTED = '#64748b', LINE = '#e6e8f0', BG2 = '#f6f7fb';
+  const PAL = ['#4f46e5', '#ec4899', '#10b981', '#8b5cf6']; // indigo / pink / green / violet
+  const GREEN = '#10b981', RED = '#ef4444';
+  const acc = (i) => PAL[i % PAL.length];
+  const chars = (w, size) => Math.max(6, Math.floor(w / (size * 0.52))); // approx chars that fit width w
+  const out = [];
+
+  out.push(
+    `<defs><filter id="sh" x="-20%" y="-20%" width="140%" height="140%">` +
+    `<feDropShadow dx="0" dy="4" stdDeviation="12" flood-color="#0f1734" flood-opacity="0.08"/></filter></defs>`
+  );
+  const BG_SLOT = out.length; out.push(''); // reserved: filled once H is known
+
+  // colored UPPERCASE section label + connecting rule, optional number badge.
+  const label = (top, text, color, x = PAD, w = innerW, num) => {
+    const by = top + 18;
+    let lx = x, badge = '';
+    if (num != null) {
+      badge = `<rect x="${x}" y="${by - 23}" width="30" height="30" rx="8" fill="${color}" opacity="0.16"/>` +
+        `<text x="${x + 15}" y="${by}" text-anchor="middle" font-family="${FONT}" font-size="18" font-weight="800" fill="${color}">${num}</text>`;
+      lx = x + 42;
+    }
+    const t = String(text).toUpperCase();
+    const lw = t.length * 11.5 + 14;
+    out.push(badge +
+      `<text x="${lx}" y="${by}" font-family="${FONT}" font-size="18" font-weight="800" letter-spacing="2" fill="${color}">${esc(t)}</text>` +
+      `<line x1="${Math.min(lx + lw, x + w - 8)}" y1="${by - 6}" x2="${x + w}" y2="${by - 6}" stroke="${color}" stroke-width="1.4" opacity="0.25"/>`);
+    return 34; // height the label occupies
+  };
+  const tick = (x, y, col) => `<path d="M${x} ${y}l5 5l9 -11" fill="none" stroke="${col}" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>`;
+  const cross = (x, y, col) => `<path d="M${x} ${y - 5}l11 11M${x + 11} ${y - 5}l-11 11" stroke="${col}" stroke-width="2.6" stroke-linecap="round"/>`;
+
+  // ---- masthead (navy full-bleed) ----
+  let y;
+  {
+    const eye = (c.eyebrow || 'INSIGHT').toUpperCase().slice(0, 42);
+    const titleStr = (c.title || 'Untitled').trim();
+    const words = titleStr.split(/\s+/);
+    const goldFirst = words.length > 1 && words[0].length <= 6; // color short leading acronym
+    const tLines = wrap(titleStr, 26, 2);
+    const mSub = wrap(c.subtitle || '', 74, 2);
+    const tSize = 56, tlh = tSize * 1.05;
+    const eyeY = 70, titleY = eyeY + 60;
+    const titleBottom = titleY + (tLines.length - 1) * tlh;
+    const subY = titleBottom + 46;
+    const bandH = Math.max(150, mSub.length ? subY + (mSub.length - 1) * 32 + 34 : titleBottom + 40);
+    const bsz = 64, bx = W - PAD - bsz, by = (bandH - bsz) / 2;
+    out.push(`<rect x="0" y="0" width="${W}" height="${bandH}" fill="${NAVY}"/>`);
+    out.push(`<rect x="${bx}" y="${by}" width="${bsz}" height="${bsz}" rx="16" fill="${PAL[0]}"/>`);
+    out.push(iconSvg(c.badgeIcon || 'shield', bx + 18, by + 18, 28, '#ffffff', false));
+    out.push(`<text x="${PAD}" y="${eyeY}" font-family="${FONT}" font-size="20" font-weight="700" letter-spacing="3" fill="#a5b4fc">${esc(eye)}</text>`);
+    let spans = '';
+    tLines.forEach((ln, i) => {
+      if (i === 0 && goldFirst && ln.startsWith(words[0])) {
+        spans += `<tspan x="${PAD}" fill="#fbbf24">${esc(words[0])}</tspan><tspan fill="#ffffff">${esc(ln.slice(words[0].length))}</tspan>`;
+      } else {
+        spans += `<tspan x="${PAD}"${i ? ' dy="1.05em"' : ''} fill="#ffffff">${esc(ln)}</tspan>`;
+      }
+    });
+    out.push(`<text x="${PAD}" y="${titleY}" font-family="${FONT}" font-size="${tSize}" font-weight="800">${spans}</text>`);
+    if (mSub.length) out.push(`<text x="${PAD}" y="${subY}" font-family="${FONT}" font-size="24" font-weight="400" fill="#b8c0e0">${tspans(mSub, PAD, '1.3em')}</text>`);
+    y = bandH + 36;
+  }
+
+  // ---- intro (left) + structure with pills + code blocks (right) ----
+  if (c.intro || c.structure) {
+    const gap = 30, leftW = Math.round(innerW * 0.34), rightW = innerW - leftW - gap;
+    const lx = PAD, rx = PAD + leftW + gap;
+    let lH = 0, rH = 0;
+
+    if (c.intro) {
+      lH += label(y, c.intro.heading || 'Overview', PAL[0], lx, leftW);
+      const body = wrap(c.intro.body || '', chars(leftW, 20), 14);
+      out.push(`<text x="${lx}" y="${y + 34 + 22}" font-family="${FONT}" font-size="20" font-weight="400" fill="${BODY}">${tspans(body, lx, '1.5em')}</text>`);
+      lH += 22 + body.length * 30;
+    }
+
+    if (c.structure) {
+      let ry = y;
+      ry += label(y, c.structure.heading || 'Structure', NAVY, rx, rightW);
+      const parts = (Array.isArray(c.structure.parts) ? c.structure.parts : []).slice(0, 3);
+      // pills row
+      let px = rx; const pillY = ry + 6;
+      parts.forEach((pt, i) => {
+        const t = String(pt.name || pt.title || '').toUpperCase().slice(0, 16);
+        const w = t.length * 10 + 26;
+        if (px + w > rx + rightW) return;
+        out.push(`<rect x="${px}" y="${pillY}" width="${w}" height="34" rx="8" fill="${acc(i)}" opacity="0.14"/>`);
+        out.push(`<text x="${px + w / 2}" y="${pillY + 23}" text-anchor="middle" font-family="${FONT}" font-size="14" font-weight="800" fill="${acc(i)}">${esc(t)}</text>`);
+        px += w + 12;
+      });
+      // part columns: numbered title + code box (light, tinted) + desc
+      const n = Math.max(1, parts.length), cgap = 14;
+      const cw = Math.floor((rightW - cgap * (n - 1)) / n);
+      const colTop = pillY + 50;
+      let maxColBottom = colTop;
+      parts.forEach((pt, i) => {
+        const cx = rx + i * (cw + cgap);
+        const col = acc(i);
+        out.push(`<text x="${cx}" y="${colTop + 16}" font-family="${FONT}" font-size="15" font-weight="800" fill="${col}">${esc(((i + 1) + '. ' + String(pt.name || '').toUpperCase()).slice(0, 22))}</text>`);
+        let by2 = colTop + 30, bottom = by2;
+        const code = (pt.code || '').toString();
+        if (code) {
+          const cl = code.split('\n').slice(0, 8).map((s) => s.replace(/\t/g, '  '));
+          const clh = 19, cpad = 13, boxH = cpad * 2 + cl.length * clh;
+          out.push(`<rect x="${cx}" y="${by2}" width="${cw}" height="${boxH}" rx="10" fill="${col}" fill-opacity="0.06" stroke="${col}" stroke-opacity="0.22" stroke-width="1.1"/>`);
+          cl.forEach((ln, li) => out.push(`<text x="${cx + 13}" y="${by2 + cpad + 13 + li * clh}" font-family="${MONO}" font-size="13" fill="${NAVY}">${esc(ln.slice(0, Math.floor((cw - 26) / 7.6)))}</text>`));
+          bottom = by2 + boxH;
+        }
+        if (pt.desc) {
+          const d = wrap(pt.desc, chars(cw, 14), 4);
+          out.push(`<text x="${cx}" y="${bottom + (code ? 22 : 16)}" font-family="${FONT}" font-size="14" font-weight="400" fill="${MUTED}">${tspans(d, cx, '1.4em')}</text>`);
+          bottom += (code ? 22 : 16) + (d.length - 1) * 20 + 6;
+        }
+        maxColBottom = Math.max(maxColBottom, bottom);
+      });
+      rH = (maxColBottom - y);
+    }
+    y += Math.max(lH, rH) + 34;
+  }
+
+  // ---- comparison: two pros/cons panels ----
+  if (c.comparison && (c.comparison.left || c.comparison.right)) {
+    const cmp = c.comparison;
+    y += label(y, cmp.heading || 'Comparison', NAVY);
+    const gap = 24, pw = Math.floor((innerW - gap) / 2);
+    const panels = [cmp.left, cmp.right].filter(Boolean);
+    const measure = (pn, col) => {
+      let h = 34; // title
+      const d = wrap(pn.desc || '', chars(pw - 48, 16), 2);
+      h += d.length * 22 + 14;
+      const pros = (pn.pros || []).slice(0, 3), cons = (pn.cons || []).slice(0, 3);
+      if (pros.length) h += 22 + pros.length * 26 + 6;
+      if (cons.length) h += 22 + cons.length * 26 + 6;
+      if (pn.best) h += wrap('Best for: ' + pn.best, chars(pw - 48, 15), 2).length * 20 + 14;
+      return h + 24;
+    };
+    const ph = Math.max(...panels.map((pn) => measure(pn)));
+    panels.forEach((pn, i) => {
+      const col = acc(i); // panel 0 indigo, panel 1 pink
+      const x = PAD + i * (pw + gap);
+      out.push(`<rect x="${x}" y="${y}" width="${pw}" height="${ph}" rx="16" fill="${col}" fill-opacity="0.05" stroke="${col}" stroke-opacity="0.22" stroke-width="1.3"/>`);
+      let cy = y + 36;
+      out.push(`<text x="${x + 24}" y="${cy}" font-family="${FONT}" font-size="20" font-weight="800" fill="${col}">${esc(String(pn.title || '').slice(0, 42))}</text>`);
+      const d = wrap(pn.desc || '', chars(pw - 48, 16), 2);
+      if (d.length) { out.push(`<text x="${x + 24}" y="${cy + 24}" font-family="${FONT}" font-size="16" fill="${BODY}">${tspans(d, x + 24, '1.35em')}</text>`); cy += 24 + (d.length - 1) * 22; }
+      cy += 14;
+      const pros = (pn.pros || []).slice(0, 3), cons = (pn.cons || []).slice(0, 3);
+      if (pros.length) {
+        cy += 22; out.push(`<text x="${x + 24}" y="${cy}" font-family="${FONT}" font-size="13" font-weight="800" letter-spacing="1" fill="${GREEN}">ADVANTAGES</text>`);
+        pros.forEach((pr) => { cy += 26; out.push(tick(x + 24, cy - 5, GREEN) + `<text x="${x + 46}" y="${cy}" font-family="${FONT}" font-size="15" fill="${BODY}">${esc(String(pr).slice(0, chars(pw - 70, 15)))}</text>`); });
+        cy += 6;
+      }
+      if (cons.length) {
+        cy += 22; out.push(`<text x="${x + 24}" y="${cy}" font-family="${FONT}" font-size="13" font-weight="800" letter-spacing="1" fill="${RED}">DISADVANTAGES</text>`);
+        cons.forEach((cr) => { cy += 26; out.push(cross(x + 25, cy - 5, RED) + `<text x="${x + 46}" y="${cy}" font-family="${FONT}" font-size="15" fill="${BODY}">${esc(String(cr).slice(0, chars(pw - 70, 15)))}</text>`); });
+        cy += 6;
+      }
+      if (pn.best) { const b = wrap('Best for: ' + pn.best, chars(pw - 48, 15), 2); out.push(`<text x="${x + 24}" y="${cy + 24}" font-family="${FONT}" font-size="15" font-weight="700" fill="${col}">${tspans(b, x + 24, '1.35em')}</text>`); }
+    });
+    y += ph + 34;
+  }
+
+  // ---- flow strip (numbered icon steps) ----
+  if (c.flow && Array.isArray(c.flow.steps) && c.flow.steps.length >= 2) {
+    y += label(y, c.flow.heading || 'How it works', PAL[0]);
+    const steps = c.flow.steps.slice(0, 7);
+    const n = steps.length, gap = 18, r = 30;
+    const cw = Math.floor((innerW - gap * (n - 1)) / n);
+    const top = y + 6, cyc = top + r;
+    steps.forEach((s, i) => {
+      const cx = PAD + i * (cw + gap) + cw / 2;
+      out.push(`<circle cx="${cx}" cy="${cyc}" r="${r}" fill="${acc(i)}" opacity="0.14"/>`);
+      out.push(iconSvg(s.icon || 'bolt', cx - 16, cyc - 16, 32, acc(i), false));
+      const lab = wrap(`${i + 1}. ${s.label || ''}`, Math.floor(cw / 8), 2);
+      out.push(`<text x="${cx}" y="${cyc + r + 22}" text-anchor="middle" font-family="${FONT}" font-size="14" font-weight="700" fill="${NAVY}">${tspans(lab, cx, '1.2em')}</text>`);
+      if (i < n - 1) {
+        const ax = PAD + i * (cw + gap) + cw + 2, ax2 = ax + gap - 4;
+        out.push(`<path d="M${ax} ${cyc}H${ax2}" stroke="${MUTED}" stroke-width="2.4" stroke-linecap="round"/><path d="M${ax2 - 6} ${cyc - 5}L${ax2} ${cyc}L${ax2 - 6} ${cyc + 5}" fill="none" stroke="${MUTED}" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>`);
+      }
+    });
+    y += 6 + r * 2 + 64;
+  }
+
+  // ---- bottom: checklist (left) + table (right) ----
+  const hasChecks = Array.isArray(c.takeaways) && c.takeaways.length;
+  const tableOk = c.table && Array.isArray(c.table.columns) && c.table.columns.length;
+  const drawChecklist = (x, top, w, items) => {
+    let cy = top;
+    items.slice(0, 7).forEach((it) => {
+      cy += 32;
+      out.push(`<circle cx="${x + 11}" cy="${cy - 5}" r="11" fill="${GREEN}" opacity="0.16"/>` + tick(x + 5, cy - 7, GREEN));
+      const t = wrap(String(it), chars(w - 40, 15), 2);
+      out.push(`<text x="${x + 34}" y="${cy}" font-family="${FONT}" font-size="15" fill="${BODY}">${tspans(t, x + 34, '1.3em')}</text>`);
+      cy += (t.length - 1) * 20;
+    });
+    return cy - top;
+  };
+  const drawTable = (x, top, w, tb) => {
+    const cols = tb.columns.slice(0, 5);
+    const rows = (Array.isArray(tb.rows) ? tb.rows : []).slice(0, 7).map((r) => (Array.isArray(r) ? r : []).slice(0, cols.length));
+    const n = cols.length || 1, colW = Math.floor(w / n), headH = 44, rowH = 40;
+    out.push(`<rect x="${x}" y="${top}" width="${w}" height="${headH}" rx="8" fill="${NAVY}"/>`);
+    cols.forEach((cn, i) => out.push(`<text x="${x + i * colW + 12}" y="${top + 28}" font-family="${FONT}" font-size="13.5" font-weight="800" fill="#ffffff">${esc(String(cn).slice(0, Math.floor((colW - 16) / 8)))}</text>`));
+    let ry = top + headH;
+    rows.forEach((row, ri) => {
+      if (ri % 2 === 1) out.push(`<rect x="${x}" y="${ry}" width="${w}" height="${rowH}" fill="${BG2}"/>`);
+      cols.forEach((_, ci) => {
+        const cell = row[ci] == null ? '' : String(row[ci]);
+        out.push(`<text x="${x + ci * colW + 12}" y="${ry + 26}" font-family="${FONT}" font-size="13.5" fill="${ci === 0 ? NAVY : BODY}" font-weight="${ci === 0 ? 700 : 400}">${esc(cell.slice(0, Math.floor((colW - 16) / 7.4)))}</text>`);
+      });
+      ry += rowH;
+    });
+    out.push(`<rect x="${x}" y="${top}" width="${w}" height="${ry - top}" rx="8" fill="none" stroke="${LINE}" stroke-width="1.2"/>`);
+    return ry - top;
+  };
+
+  if (hasChecks && tableOk) {
+    const gap = 30, lw = Math.round(innerW * 0.36), rw = innerW - lw - gap, rx = PAD + lw + gap;
+    label(y, 'Key takeaways', GREEN, PAD, lw);
+    label(y, c.table.heading || 'At a glance', NAVY, rx, rw);
+    const h1 = drawChecklist(PAD, y + 34, lw, c.takeaways);
+    const h2 = drawTable(rx, y + 40, rw, c.table);
+    y += 40 + Math.max(h1, h2) + 34;
+  } else if (tableOk) {
+    y += label(y, c.table.heading || 'At a glance', NAVY);
+    y += drawTable(PAD, y + 6, innerW, c.table) + 34;
+  } else if (hasChecks) {
+    label(y, 'Key takeaways', GREEN);
+    y += 34 + drawChecklist(PAD, y + 34, innerW, c.takeaways) + 34;
+  }
+
+  // ---- footer callout (navy) ----
+  {
+    const ft = wrap(c.takeaway || '', chars(innerW - 200, 22), 2);
+    const fh = Math.max(92, 36 + ft.length * 30);
+    out.push(`<rect x="${PAD}" y="${y}" width="${innerW}" height="${fh}" rx="14" fill="${NAVY}"/>`);
+    out.push(`<rect x="${PAD}" y="${y}" width="7" height="${fh}" rx="3.5" fill="${PAL[0]}"/>`);
+    if (ft.length) out.push(`<text x="${PAD + 34}" y="${y + fh / 2 - (ft.length - 1) * 15 + 8}" font-family="${FONT}" font-size="22" font-weight="700" fill="#ffffff">${tspans(ft, PAD + 34, '1.3em')}</text>`);
+    const brand = (c.brandHandle || '').trim();
+    if (brand) out.push(`<text x="${W - PAD - 28}" y="${y + fh / 2 + 8}" text-anchor="end" font-family="${FONT}" font-size="17" font-weight="700" fill="#b8c0e0">${esc(brand.slice(0, 28))}</text>`);
+    y += fh;
+  }
+
+  const H = Math.round(y + PAD);
+  // background: white + two very faint accent circles (subtle depth).
+  out[BG_SLOT] =
+    `<rect width="${W}" height="${H}" fill="#ffffff"/>` +
+    `<circle cx="${W - 120}" cy="320" r="240" fill="${PAL[0]}" opacity="0.05"/>` +
+    `<circle cx="100" cy="${H - 360}" r="200" fill="${PAL[1]}" opacity="0.045"/>`;
+
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">${out.join('')}</svg>`;
+}
+
 function buildInfographicSvg(content, themeKey = 'dark_tech', gradientPreset = 'indigo') {
+  if (themeKey === 'dev_poster') return buildDevPosterSvg(content || {});
   const c = content || {};
   const sketch = themeKey === 'sketch_notes';
   const grid = themeKey === 'grid_light';
   const gradientMesh = themeKey === 'gradient_mesh';
   const gradientGeo = themeKey === 'gradient_geo';
   const gradientAurora = themeKey === 'gradient_aurora';
+  const devPoster = themeKey === 'dev_poster';
+  const NAVY = '#0f1734'; // dev_poster header/footer band color
   const gradientTheme = gradientMesh || gradientGeo || gradientAurora;
   const G = resolveGradient(gradientPreset);
 
@@ -308,11 +619,20 @@ function buildInfographicSvg(content, themeKey = 'dark_tech', gradientPreset = '
     return halo + iconSvg(name, cx - size / 2, cy - size / 2, size, color, sketch);
   }
 
-  function sectionHeader(x, y, text, color) {
+  function sectionHeader(x, y, text, color, num) {
     const t = String(text).toUpperCase();
+    // Optional colored number badge (dev_poster) before the label.
+    let labelX = x, badge = '';
+    if (num != null) {
+      badge =
+        `<rect x="${x}" y="${y - 22}" width="30" height="30" rx="8" fill="${color}" opacity="0.16"/>` +
+        `<text x="${x + 15}" y="${y}" text-anchor="middle" font-family="${FONT}" font-size="18" font-weight="800" fill="${color}">${num}</text>`;
+      labelX = x + 42;
+    }
     const labelW = t.length * 12.5 + 14;
-    return `<text x="${x}" y="${y}" font-family="${FONT}" font-size="19" font-weight="700" letter-spacing="2" fill="${color}">${esc(t)}</text>` +
-      `<line x1="${x + labelW}" y1="${y - 6}" x2="${W - PAD}" y2="${y - 6}" stroke="${color}" stroke-width="1.4" opacity="0.28"/>`;
+    return badge +
+      `<text x="${labelX}" y="${y}" font-family="${FONT}" font-size="19" font-weight="700" letter-spacing="2" fill="${color}">${esc(t)}</text>` +
+      `<line x1="${labelX + labelW}" y1="${y - 6}" x2="${W - PAD}" y2="${y - 6}" stroke="${color}" stroke-width="1.4" opacity="0.28"/>`;
   }
 
   const out = [];
@@ -351,8 +671,8 @@ function buildInfographicSvg(content, themeKey = 'dark_tech', gradientPreset = '
 
   let y = PAD + 36;
 
-  // ---- brand chip ----
-  if (brand) {
+  // ---- brand chip ---- (dev_poster shows the handle in its navy footer instead)
+  if (brand && !devPoster) {
     const t = brand.slice(0, 24);
     const cw = t.length * 10 + 30, cx = W - PAD - cw;
     if (sketch) {
@@ -369,22 +689,44 @@ function buildInfographicSvg(content, themeKey = 'dark_tech', gradientPreset = '
   }
 
   // ---- header ----
-  out.push(`<text x="${PAD}" y="${y}" font-family="${FONT}" font-size="22" font-weight="700" letter-spacing="3" fill="${p.accent}">${esc((c.eyebrow || 'INSIGHT').toUpperCase())}</text>`);
-  y += 26;
-  const titleLines = wrap(c.title || 'Untitled', 18, 2);
-  if (sketch) {
-    titleLines.forEach((ln, i) => {
-      const w = Math.min(ln.length * 40 + 24, innerW);
-      out.push(`<rect x="${PAD - 6}" y="${y + 14 + i * 75}" width="${w}" height="56" rx="8" fill="${p.accent}" opacity="0.22" filter="url(#rough)"/>`);
-    });
+  if (devPoster) {
+    // Full-bleed NAVY MASTHEAD: eyebrow + big white title + subtitle, with an
+    // accent icon badge in the top-right corner (mirrors the reference posters).
+    const eyeText = (c.eyebrow || 'INSIGHT').toUpperCase();
+    const mTitle = wrap(c.title || 'Untitled', 20, 2);
+    const mSub = wrap(c.subtitle || '', 66, 2);
+    const tSize = 62, tlh = tSize * 1.06;
+    const eyeY = 78;
+    const titleY = eyeY + 64;
+    const titleBottom = titleY + (mTitle.length - 1) * tlh;
+    const subY = titleBottom + 50;
+    const bandH = (mSub.length ? subY + (mSub.length - 1) * 34 + 36 : titleBottom + 42);
+    const badge = 60, bgx = W - PAD - badge, bgy = 56;
+    out.push(`<rect x="0" y="0" width="${W}" height="${bandH}" fill="${NAVY}"/>`);
+    out.push(`<rect x="${bgx}" y="${bgy}" width="${badge}" height="${badge}" rx="15" fill="${p.accent}"/>`);
+    out.push(iconSvg(flow[0]?.icon || cards[0]?.icon || 'bolt', bgx + 16, bgy + 16, 28, '#ffffff', false));
+    out.push(`<text x="${PAD}" y="${eyeY}" font-family="${FONT}" font-size="20" font-weight="700" letter-spacing="3" fill="#a5b4fc">${esc(eyeText)}</text>`);
+    out.push(`<text x="${PAD}" y="${titleY}" font-family="${FONT}" font-size="${tSize}" font-weight="800" fill="#ffffff">${tspans(mTitle, PAD, '1.06em')}</text>`);
+    if (mSub.length) out.push(`<text x="${PAD}" y="${subY}" font-family="${FONT}" font-size="24" font-weight="400" fill="#b8c0e0">${tspans(mSub, PAD, '1.3em')}</text>`);
+    y = bandH + 34;
+  } else {
+    out.push(`<text x="${PAD}" y="${y}" font-family="${FONT}" font-size="22" font-weight="700" letter-spacing="3" fill="${p.accent}">${esc((c.eyebrow || 'INSIGHT').toUpperCase())}</text>`);
+    y += 26;
+    const titleLines = wrap(c.title || 'Untitled', 18, 2);
+    if (sketch) {
+      titleLines.forEach((ln, i) => {
+        const w = Math.min(ln.length * 40 + 24, innerW);
+        out.push(`<rect x="${PAD - 6}" y="${y + 14 + i * 75}" width="${w}" height="56" rx="8" fill="${p.accent}" opacity="0.22" filter="url(#rough)"/>`);
+      });
+    }
+    out.push(`<text x="${PAD}" y="${y + 58}" font-family="${FONT}" font-size="72" font-weight="800" fill="${p.title}">${tspans(titleLines, PAD, '1.04em')}</text>`);
+    y += 58 + (titleLines.length - 1) * 75 + 26;
+    const subLines = wrap(c.subtitle || '', 62, 2);
+    if (subLines.length) {
+      out.push(`<text x="${PAD}" y="${y + 22}" font-family="${FONT}" font-size="26" font-weight="400" fill="${p.body}">${tspans(subLines, PAD, '1.3em')}</text>`);
+      y += 22 + (subLines.length - 1) * 34 + 30;
+    } else y += 16;
   }
-  out.push(`<text x="${PAD}" y="${y + 58}" font-family="${FONT}" font-size="72" font-weight="800" fill="${p.title}">${tspans(titleLines, PAD, '1.04em')}</text>`);
-  y += 58 + (titleLines.length - 1) * 75 + 26;
-  const subLines = wrap(c.subtitle || '', 62, 2);
-  if (subLines.length) {
-    out.push(`<text x="${PAD}" y="${y + 22}" font-family="${FONT}" font-size="26" font-weight="400" fill="${p.body}">${tspans(subLines, PAD, '1.3em')}</text>`);
-    y += 22 + (subLines.length - 1) * 34 + 30;
-  } else y += 16;
 
   // ---- key idea band ----
   if (keyIdea) {
@@ -396,6 +738,15 @@ function buildInfographicSvg(content, themeKey = 'dark_tech', gradientPreset = '
         `<rect x="${PAD}" y="${y}" width="${innerW}" height="${bandH}" rx="14" fill="none" stroke="${p.accent}" stroke-width="2.4" filter="url(#rough)"/>` +
         `<text x="${PAD + 28}" y="${y + 28}" font-family="${FONT}" font-size="15" font-weight="700" letter-spacing="2" fill="${p.accent}">KEY IDEA</text>` +
         `<text x="${PAD + 28}" y="${y + 56}" font-family="${FONT}" font-size="24" font-weight="700" fill="${p.ink}">${tspans(lines, PAD + 28, '1.3em')}</text>`
+      );
+    } else if (devPoster) {
+      // light accent-tinted card (the navy is already used by the masthead).
+      out.push(
+        `<rect x="${PAD}" y="${y}" width="${innerW}" height="${bandH}" rx="14" fill="${p.accent}" fill-opacity="0.07"/>` +
+        `<rect x="${PAD}" y="${y}" width="${innerW}" height="${bandH}" rx="14" fill="none" stroke="${p.accent}" stroke-opacity="0.28" stroke-width="1.3"/>` +
+        `<rect x="${PAD}" y="${y}" width="7" height="${bandH}" rx="3.5" fill="${p.accent}"/>` +
+        `<text x="${PAD + 30}" y="${y + 28}" font-family="${FONT}" font-size="15" font-weight="700" letter-spacing="2" fill="${p.accent}">KEY IDEA</text>` +
+        `<text x="${PAD + 30}" y="${y + 56}" font-family="${FONT}" font-size="24" font-weight="700" fill="${p.title}">${tspans(lines, PAD + 30, '1.3em')}</text>`
       );
     } else {
       out.push(
@@ -410,7 +761,7 @@ function buildInfographicSvg(content, themeKey = 'dark_tech', gradientPreset = '
 
   // ---- flow diagram (labeled arrows + highlighted pivotal stage) ----
   if (flow.length >= 2) {
-    out.push(sectionHeader(PAD, y, c.flowTitle || 'How it works', p.muted));
+    out.push(sectionHeader(PAD, y, c.flowTitle || 'How it works', devPoster ? p.accent : p.muted, devPoster ? 1 : undefined));
     y += 24;
     const n = flow.length, arrowGap = 46;
     const boxW = Math.floor((innerW - arrowGap * (n - 1)) / n);
@@ -447,7 +798,7 @@ function buildInfographicSvg(content, themeKey = 'dark_tech', gradientPreset = '
 
   // ---- card grid (2 columns) ----
   if (cards.length) {
-    out.push(sectionHeader(PAD, y, c.cardsTitle || 'Key approaches', p.muted));
+    out.push(sectionHeader(PAD, y, c.cardsTitle || 'Key approaches', devPoster ? p.accent : p.muted, devPoster ? (flow.length >= 2 ? 2 : 1) : undefined));
     y += 22;
     const cols = cards.length === 1 ? 1 : 2;
     const rows = Math.ceil(cards.length / cols);
@@ -473,12 +824,16 @@ function buildInfographicSvg(content, themeKey = 'dark_tech', gradientPreset = '
       const titleHi = sketch
         ? `<rect x="${cx + 88}" y="${cy + 30}" width="${Math.min(title.length * 14 + 12, cardW - 100)}" height="30" rx="6" fill="${col}" opacity="0.18" filter="url(#rough)"/>`
         : '';
+      // dev_poster: a colored left accent bar + the card title in the card's
+      // color, so each card reads as its own colored section (like the reference).
+      const lead = devPoster ? `<rect x="${cx}" y="${cy + 14}" width="6" height="${cardH - 28}" rx="3" fill="${col}"/>` : '';
       out.push(
         pr.open +
+        lead +
         iconTile +
         iconSvg(cd.icon, tileX + 12, tileY + 12, 28, col, sketch) +
         titleHi +
-        `<text x="${cx + 92}" y="${cy + 52}" font-family="${FONT}" font-size="23" font-weight="800" fill="${p.title}">${tspans(wrap(title, Math.floor((cardW - 110) / (23 * 0.55)), 1), cx + 92)}</text>` +
+        `<text x="${cx + 92}" y="${cy + 52}" font-family="${FONT}" font-size="23" font-weight="800" fill="${devPoster ? col : p.title}">${tspans(wrap(title, Math.floor((cardW - 110) / (23 * 0.55)), 1), cx + 92)}</text>` +
         `<text x="${cx + 24}" y="${cy + 100}" font-family="${FONT}" font-size="18" font-weight="400" fill="${p.body}">${tspans(wrap(cd.desc || '', descChars, 2), cx + 24, '1.3em')}</text>` +
         pr.close
       );
@@ -519,6 +874,14 @@ function buildInfographicSvg(content, themeKey = 'dark_tech', gradientPreset = '
       `<rect x="${PAD}" y="${fy}" width="${innerW}" height="${footerH}" rx="14" fill="${p.accent}" filter="url(#rough)"/>` +
       `<rect x="${PAD}" y="${fy}" width="${innerW}" height="${footerH}" rx="14" fill="none" stroke="${p.accent2}" stroke-width="2.4" filter="url(#rough)"/>` +
       `<text x="${PAD + 30}" y="${fy + footerH / 2 + 8}" font-family="${FONT}" font-size="23" font-weight="700" fill="#ffffff">${tspans(ftLines, PAD + 30, '1.25em')}</text>`
+    );
+  } else if (devPoster) {
+    // navy footer bar (echoes the masthead) with the takeaway + brand handle.
+    out.push(
+      `<rect x="${PAD}" y="${fy}" width="${innerW}" height="${footerH}" rx="14" fill="${NAVY}"/>` +
+      `<rect x="${PAD}" y="${fy}" width="7" height="${footerH}" rx="3.5" fill="${p.accent}"/>` +
+      `<text x="${PAD + 30}" y="${fy + footerH / 2 + 8}" font-family="${FONT}" font-size="23" font-weight="700" fill="#ffffff">${tspans(ftLines, PAD + 30, '1.25em')}</text>` +
+      (brand ? `<text x="${W - PAD - 30}" y="${fy + footerH / 2 + 8}" text-anchor="end" font-family="${FONT}" font-size="18" font-weight="700" fill="#b8c0e0">${esc(brand.slice(0, 24))}</text>` : '')
     );
   } else {
     out.push(

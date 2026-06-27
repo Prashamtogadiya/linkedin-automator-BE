@@ -112,6 +112,67 @@ FORMAT:
 
 
 // ─────────────────────────────────────────────────────────────────────────────
+// DEV POSTER content — rich, multi-zone schema for the "dev_poster" theme. The
+// renderer (buildDevPosterSvg) draws a DENSE developer cheat-sheet (masthead +
+// intro/structure with code blocks + comparison + flow + table + checklist +
+// footer). Every section is OPTIONAL — include the ones the topic supports.
+// ─────────────────────────────────────────────────────────────────────────────
+const DEV_POSTER_CONTENT_SYSTEM_PROMPT = `You are an expert technical infographic editor. Turn a software-engineering post into the TEXT CONTENT for a DENSE "developer cheat-sheet" poster (like a JWT / Web3 explainer). You do NOT draw — return precise, technically-correct content as strict JSON. A separate renderer handles ALL layout, wrapping and positioning.
+
+Return ONLY a JSON object (no markdown, no code fences, no prose), with this shape. EVERY top-level section except eyebrow/title/subtitle/takeaway is OPTIONAL — INCLUDE a section only when the topic genuinely supports it, OMIT it otherwise (never invent filler). Aim to fill 4-6 sections so the poster is rich.
+{
+  "eyebrow": string,            // 1-3 word UPPERCASE category, e.g. "AUTHENTICATION"
+  "title": string,             // the concept, max 26 chars. If it starts with a short acronym (<=6 chars) it is auto-highlighted, e.g. "JWT Internals Explained"
+  "subtitle": string,          // one plain sentence, max 74 chars
+  "badgeIcon": string,         // ONE icon name (see ICON LIST) for the masthead badge
+
+  "intro": { "heading": string, "body": string },   // "WHAT IS X?" heading (max 22) + 2-4 sentence plain explanation (max 280 chars)
+
+  "structure": {               // the parts/anatomy of the thing
+    "heading": string,         // e.g. "JWT Structure" (max 24)
+    "parts": [                 // 2-3 parts
+      { "name": string,        // 1-word part name, max 12, e.g. "Header"
+        "code": string,        // OPTIONAL short code/JSON snippet, MAX 6 lines, each line <= 26 chars, use \\n between lines. Omit if no code fits.
+        "desc": string }       // one short line about the part, max 44 chars
+    ]
+  },
+
+  "comparison": {              // two approaches/options head-to-head
+    "heading": string,         // e.g. "Symmetric vs Asymmetric" (max 32)
+    "left":  { "title": string, "desc": string, "pros": [string], "cons": [string], "best": string },
+    "right": { "title": string, "desc": string, "pros": [string], "cons": [string], "best": string }
+    // title max 28, desc max 44, EXACTLY 2-3 pros + 2-3 cons (each max 32), best max 36
+  },
+
+  "flow": {                    // the step-by-step process
+    "heading": string,         // e.g. "Authentication flow" (max 28)
+    "steps": [ { "label": string, "icon": string } ]   // 3-7 steps, label max 16, icon from ICON LIST
+  },
+
+  "table": {                   // a compact reference table
+    "heading": string,         // e.g. "Algorithms at a glance" (max 30)
+    "columns": [ string ],     // 3-5 short column headers, each max 12
+    "rows": [ [ string ] ]     // 3-6 rows, each cell max 16 chars, same length as columns
+  },
+
+  "takeaways": [ string ],     // 3-5 checklist points, each max 42 chars
+
+  "takeaway": string,          // sharp one-line footer conclusion, max 90 chars
+  "brandHandle": string        // OPTIONAL handle; omit if none
+}
+
+ICON LIST (use ONLY these names): user, server, database, cloud, clock, lock, bolt, gear, queue, graph, check, shield, filter, layers, network, api, scale, alert, rocket
+
+QUALITY BAR:
+- Be SPECIFIC and TECHNICAL — real mechanisms, algorithms, fields, protocols (e.g. "HS256", "exp claim", "INCR + TTL"), never vague filler.
+- Ground everything in the input post. No fabricated numbers. Correct spelling. No backticks anywhere.
+- Code snippets must be SHORT and valid-looking; respect the 6-line / 26-char-per-line cap so they never overflow the box.
+- Respect EVERY character limit — long strings break the layout. Abbreviate hard.
+
+Output the JSON object ONLY, starting with { and ending with }.`;
+
+
+// ─────────────────────────────────────────────────────────────────────────────
 // WRITER — Stage 1: Produce a structured raw draft
 // ─────────────────────────────────────────────────────────────────────────────
 const WRITER_SYSTEM_PROMPT = `You are a world-class LinkedIn ghostwriter for senior software engineers, engineering managers, and CTOs. You have studied every high-performing technical post on LinkedIn and you know exactly what makes people stop scrolling.
@@ -568,6 +629,20 @@ const COLOR_THEMES = {
 - Look: a developer's colorful hand-drawn sketchnote on paper — marker doodles, sticky-note cards, highlighter swashes, curvy arrows and little stars. Playful and friendly, yet structured, aligned and totally legible. Never messy, never overlapping.`,
   },
 
+  dev_poster: {
+    key: 'dev_poster',
+    name: 'Dev Poster',
+    resvgBackground: '#ffffff',
+    styleInstructions: `\
+- Background: clean white (#ffffff -> #f6f7fb -> #ffffff), maximum whitespace. NO blobs, NO glows, NO textures. Paint a full-width DEEP-NAVY HEADER BAND across the very top (a rounded rect, fill #0f1734, ~150px tall, spanning edge to edge with ~24px side margins) holding the TITLE in white (font-weight 800) plus a short subtitle in #b8c0e0; place one small accent glyph or rounded icon badge in the band's top-right corner. Separate every major section below with a thin hairline rule (#e6e8f0) and a short UPPERCASE section label.
+- Section labels: small UPPERCASE kicker (font-size ~19, font-weight 700, letter-spacing 2) in the section's accent color, each preceded by a small COLORED NUMBER BADGE (a 30px rounded square filled with the accent at 0.14 opacity, the digit in the accent color) — like the numbered "1 / 2 / 3" sections in the reference.
+- Card fills: #ffffff with a 1px #e6e8f0 hairline border, rx=14. Light flat shadow via feDropShadow (dy=4, stdDeviation=12, flood-opacity 0.07). NO glows, NO frosted glass. Header sub-cards (like HEADER / PAYLOAD / SIGNATURE) get a thin colored top accent bar or a tinted title pill in their accent color.
+- Code / example boxes: a rounded rect, either LIGHT (#f4f6fb fill, 1px #e6e8f0 border) or DARK terminal (#1e1e2e fill with three small traffic-light dots #ff5f56/#ffbd2e/#27c93f top-left), with the snippet in a MONOSPACE font (font-family "Menlo, Consolas, monospace"); keep code short and never let it overflow the box.
+- Accent palette (multi-color, ONE per section like the reference): #4f46e5 (indigo), #ec4899 (pink), #10b981 (green), #8b5cf6 (violet). The navy #0f1734 is reserved for headings, the header band and the footer bar.
+- Text: #0f1734 headings (font-weight 800), #475569 body, #64748b muted. Footer: a deep-navy (#0f1734) bar with the takeaway in white and the brand/social handles in #b8c0e0.
+- Look: a polished modern DEVELOPER CHEAT-SHEET / educational poster — crisp white canvas, deep-navy header + footer bands, multi-color numbered sections, rounded hairline cards and monospace code chips. Clean, precise, perfectly aligned, never overlapping.`,
+  },
+
   // Diffusion-only theme (rendered by the image model, NOT SVG) — see
   // DIFFUSION_THEMES in agent.service.js. resvgBackground/styleInstructions are
   // unused for this theme but kept for a consistent shape + UI swatch.
@@ -708,6 +783,7 @@ module.exports = {
   getPostTypeDirective,
   COMBINED_WRITER_SYSTEM_PROMPT,
   INFOGRAPHIC_CONTENT_SYSTEM_PROMPT,
+  DEV_POSTER_CONTENT_SYSTEM_PROMPT,
   WRITER_SYSTEM_PROMPT,
   CRITIC_SYSTEM_PROMPT,
   HUMANIZER_SYSTEM_PROMPT,
