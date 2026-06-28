@@ -207,9 +207,12 @@ class AnalyticsService {
     if (engaged.length < MIN_DATA_POINTS) return HEURISTIC_BEST_TIMES;
 
     // Sum engagement per (weekday, hour) bucket.
-    const buckets = new Map();
+    // Bucket by the STABLE publish time, not updatedAt: the 6-hourly analytics
+    // sync bumps updatedAt on every metrics refresh, which would re-bucket a post
+    // into whatever weekday/hour the sync last ran — making the "best time"
+    // suggestion drift toward sync time. publishedAt is set once, at publish.
     for (const p of engaged) {
-      const when = new Date(p.updatedAt || p.createdAt);
+      const when = new Date(p.publishedAt || p.createdAt);
       const key = `${when.getDay()}-${when.getHours()}`;
       const score = (p.metrics.likes || 0) + (p.metrics.comments || 0);
       buckets.set(key, (buckets.get(key) || 0) + score);

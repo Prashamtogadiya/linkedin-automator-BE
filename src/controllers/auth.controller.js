@@ -230,9 +230,13 @@ const refreshToken = async (req, res) => {
     const tokenHash = hashToken(rawToken);
     const now = new Date();
 
+    // $elemMatch binds BOTH conditions to the SAME array element. Without it, a
+    // dotted-path query ('refreshTokens.tokenHash' + 'refreshTokens.expiresAt')
+    // matches if the hash is on one (expired) entry and an unexpired time is on a
+    // DIFFERENT entry — letting an expired refresh token be replayed as long as
+    // the user still has any other valid token. $elemMatch closes that bypass.
     const user = await User.findOne({
-      'refreshTokens.tokenHash': tokenHash,
-      'refreshTokens.expiresAt': { $gt: now },
+      refreshTokens: { $elemMatch: { tokenHash, expiresAt: { $gt: now } } },
     });
 
     if (!user) {
