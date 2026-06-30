@@ -657,8 +657,12 @@ const COLOR_THEMES = {
 // ─────────────────────────────────────────────────────────────────────────────
 // SVG INFOGRAPHIC — Generate a magazine-quality, topic-accurate infographic as SVG
 // ─────────────────────────────────────────────────────────────────────────────
-function getSvgInfographicPrompt(themeKey = 'dark_tech', gradientPreset = 'indigo') {
+function getSvgInfographicPrompt(themeKey = 'dark_tech', gradientPreset = 'indigo', fonts = null) {
   const theme = COLOR_THEMES[themeKey] || COLOR_THEMES.dark_tech;
+  // Font pairing for THIS render (bundled into the rasterizer). headingFamily =
+  // titles/labels/numbers, bodyFamily = body/caption. Fall back to a sans stack.
+  const headingFamily = (fonts && fonts.heading) || 'Arial, Helvetica, sans-serif';
+  const bodyFamily = (fonts && fonts.body) || 'Arial, Helvetica, sans-serif';
   // Gradient themes describe their look generically; inject the user's chosen
   // preset colors so the model draws the exact gradient requested.
   const gradientNote =
@@ -679,7 +683,7 @@ OUTPUT CONTRACT (strict):
 - FILL INTEGRITY: a card's visible interior fill is EXACTLY the light fill named in the theme (e.g. rgba(255,255,255,0.92)). No filter may darken or recolor a card's interior. If a card looks dark, the shadow filter is wrong — fix it per the rule above.
 - Fully self-contained: NO <image>, no external fonts/URLs/hrefs. Everything drawn with SVG primitives.
 - NO CSS <style> blocks. NO JavaScript. Use SVG presentation attributes ONLY (font-family, font-size, fill, stroke, etc.) directly on elements.
-- Fonts: font-family="Arial, Helvetica, sans-serif" ONLY. For ALL bold text (titles, headings, card titles, labels, numbers) use font-weight="700" — NEVER 800/900/bolder (the renderer has no ExtraBold face and falls back to a serif, so 800 headings look inconsistent next to 700 ones). Body/caption text = font-weight="400". Hierarchy comes from font-SIZE, not heavier weights.
+- Fonts: for ALL headings/titles/card titles/labels/numbers use font-family="${headingFamily}". For body/caption/description text use font-family="${bodyFamily}". Use these two families ONLY. For bold text use font-weight="700" — NEVER 800/900/bolder (the renderer has no ExtraBold face and falls back to a serif, so 800 headings look inconsistent next to 700 ones). Body/caption text = font-weight="400". Hierarchy comes from font-SIZE + the heading vs body family, not heavier weights.
 - NO markdown in any text node: never emit literal "**", "*", "_", "#", or backticks inside <text>/<tspan>. Write the plain words only (the design supplies the emphasis).
 - Every word REAL, correctly spelled, on-topic, and legible. Body text >= 20px, card titles >= 26px, hero title 60-82px.
 - Valid well-formed XML: every tag closed, every attribute double-quoted, all gradients/filters/clipPaths defined in <defs> BEFORE use, IDs unique (use prefix: g1, c1, f1, cp1, etc.).

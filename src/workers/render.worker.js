@@ -11,12 +11,15 @@
 // ─────────────────────────────────────────────────────────────────────────────
 const { Resvg } = require('@resvg/resvg-js');
 const { renderImageCarouselPdf, renderCarouselPdf } = require('../services/carousel.service');
+const { resvgFontOption } = require('../constants/fonts');
 
 module.exports = async ({ task, ...args }) => {
   switch (task) {
     case 'rasterize': {
       const { svg, width, background } = args;
-      const opts = { fitTo: { mode: 'width', value: width } };
+      // Bundled fonts (resvgFontOption) so the chosen font renders identically
+      // on any host — resvg doesn't read the OS font menu like a browser does.
+      const opts = { fitTo: { mode: 'width', value: width }, font: resvgFontOption() };
       if (background) opts.background = background;
       return new Resvg(svg, opts).render().asPng();
     }

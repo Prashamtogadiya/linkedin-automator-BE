@@ -101,6 +101,9 @@ const PostSchema = new Schema(
     gradientPreset: { type: String, default: 'indigo' },
     // Blob placement for the gradient_aurora (Mesh Gradient) theme: corners/bloom/band/mesh.
     meshLayout: { type: String, default: 'corners' },
+    // Font pairing for the image/carousel text (heading + body families). See
+    // constants/fonts.js (classic/friendly/editorial/bold/tech).
+    fontStyle: { type: String, default: 'classic' },
     brandHandle: { type: String, default: null },
     linkedinImageUrn: { type: String, default: null },
 

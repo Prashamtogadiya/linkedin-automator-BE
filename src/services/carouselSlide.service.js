@@ -26,11 +26,13 @@
 
 const { iconSvg, esc, wrap, tspans } = require('./infographic.service');
 const { resolveGradient } = require('../constants/gradients');
+const { resolveFonts } = require('../constants/fonts');
 
 const SIZE = 1080;
 const PAD = 84;
 const CONTENT_BOTTOM = SIZE - 116; // everything stays above the footer/progress bar
-const FONT = 'Arial, Helvetica, sans-serif';
+// Font families are resolved per-render from the chosen preset and carried on the
+// palette object (p.hfont = headings, p.font = body) — see buildCarouselSlideSvg.
 
 // Square-slide palettes — mirror the on-screen CarouselPreview + text-PDF
 // palettes so the image deck matches the app's look across all themes.
@@ -428,7 +430,7 @@ function background(p, sketch, grid, gradBg) {
 function chrome(p, sketch, index, total, brandHandle) {
   const out = [];
   out.push(
-    `<text x="${SIZE - PAD}" y="${PAD + 10}" text-anchor="end" font-family="${FONT}" font-size="26" font-weight="700" fill="${p.muted}">${index + 1} / ${total}</text>`
+    `<text x="${SIZE - PAD}" y="${PAD + 10}" text-anchor="end" font-family="${p.hfont}" font-size="26" font-weight="700" fill="${p.muted}">${index + 1} / ${total}</text>`
   );
 
   const segGap = 8;
@@ -445,13 +447,29 @@ function chrome(p, sketch, index, total, brandHandle) {
 
   if (brandHandle) {
     out.push(
-      `<text x="${PAD}" y="${SIZE - 30}" font-family="${FONT}" font-size="24" font-weight="700" fill="${p.muted}">${esc(String(brandHandle).slice(0, 60))}</text>`
+      `<text x="${PAD}" y="${SIZE - 30}" font-family="${p.font}" font-size="24" font-weight="700" fill="${p.muted}">${esc(String(brandHandle).slice(0, 60))}</text>`
     );
   }
   const isLast = index === total - 1;
-  out.push(
-    `<text x="${SIZE - PAD}" y="${SIZE - 30}" text-anchor="end" font-family="${FONT}" font-size="24" font-weight="700" fill="${p.accent}">${isLast ? '♥ Save' : 'Swipe →'}</text>`
-  );
+  // Footer cue. The heart/arrow are drawn as SVG PATHS, never font glyphs: the
+  // bundled latin subsets don't include U+2665 (♥) or U+2192 (→), so as text
+  // they would render as tofu boxes on every slide. Shapes are font-independent.
+  const cue = p.accent;
+  const baseY = SIZE - 30;
+  if (isLast) {
+    const label = 'Save';
+    const lw = textW(label, 24);
+    const hx = SIZE - PAD - lw - 20; // heart center, left of the word
+    out.push(
+      `<path transform="translate(${hx.toFixed(1)} ${SIZE - 49})" d="M0 6C0 2 -3 0 -6 0C-10 0 -12 3 -12 6C-12 11 -6 15 0 19C6 15 12 11 12 6C12 3 10 0 6 0C3 0 0 2 0 6Z" fill="${cue}"/>` +
+      `<text x="${SIZE - PAD}" y="${baseY}" text-anchor="end" font-family="${p.hfont}" font-size="24" font-weight="700" fill="${cue}">${label}</text>`
+    );
+  } else {
+    out.push(
+      `<text x="${SIZE - PAD - 30}" y="${baseY}" text-anchor="end" font-family="${p.hfont}" font-size="24" font-weight="700" fill="${cue}">Swipe</text>` +
+      `<path d="M${SIZE - PAD - 24} ${SIZE - 38}h20m-7 -7l7 7l-7 7" fill="none" stroke="${cue}" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>`
+    );
+  }
   return out.join('');
 }
 
@@ -504,7 +522,7 @@ function titleBlock(out, p, sketch, text, x, baseline, size, maxChars, maxLines,
     // weight 700 (not 800): resvg has no Arial ExtraBold face and silently falls
     // back to a serif at 800 — 700 matches the installed Arial Bold (sans) so the
     // whole heading renders in one consistent bold-sans face.
-    `<text x="${x}" y="${baseline}" font-family="${FONT}" font-size="${size}" font-weight="700" fill="${color}">${tspans(lines, x, '1.12em')}</text>`
+    `<text x="${x}" y="${baseline}" font-family="${p.hfont}" font-size="${size}" font-weight="700" fill="${color}">${tspans(lines, x, '1.12em')}</text>`
   );
   return baseline + (lines.length - 1) * lh;
 }
@@ -535,7 +553,7 @@ function renderCover(p, st, sketch, { title, body, eyebrow }) {
     // optical middle (≈ baseline − 0.36·fontSize) so dash and text sit level.
     out.push(`<rect x="${PAD}" y="${y - 13}" width="${st.sq ? 0 : 46}" height="6" rx="3" fill="${p.accent}"/>`);
     out.push(
-      `<text x="${PAD + (st.sq ? 0 : 64)}" y="${y}" font-family="${FONT}" font-size="28" font-weight="700" letter-spacing="3" fill="${p.accent}">${esc(eye)}</text>`
+      `<text x="${PAD + (st.sq ? 0 : 64)}" y="${y}" font-family="${p.hfont}" font-size="28" font-weight="700" letter-spacing="3" fill="${p.accent}">${esc(eye)}</text>`
     );
     y += 70;
   }
@@ -547,7 +565,7 @@ function renderCover(p, st, sketch, { title, body, eyebrow }) {
   const sub = fitParagraph(body, { maxW: SIZE - PAD * 2, availH: CONTENT_BOTTOM - y, max: 34, min: 22, lhFactor: 1.4 });
   if (sub.lines.length) {
     out.push(
-      `<text x="${PAD}" y="${y}" font-family="${FONT}" font-size="${sub.size}" font-weight="400" fill="${p.muted}">${tspans(sub.lines, PAD, '1.4em')}</text>`
+      `<text x="${PAD}" y="${y}" font-family="${p.font}" font-size="${sub.size}" font-weight="400" fill="${p.muted}">${tspans(sub.lines, PAD, '1.4em')}</text>`
     );
   }
   return out.join('');
@@ -558,7 +576,7 @@ function renderContent(p, st, sketch, grid, index, { title, body, icon, bullets,
   const out = [];
   // Big faint slide-number watermark for a sense of sequence.
   out.push(
-    `<text x="${SIZE - 30}" y="300" text-anchor="end" font-family="${FONT}" font-size="300" font-weight="800" fill="${p.accent}" opacity="${sketch ? 0.05 : 0.06}">${String(index + 1).padStart(2, '0')}</text>`
+    `<text x="${SIZE - 30}" y="300" text-anchor="end" font-family="${p.hfont}" font-size="300" font-weight="800" fill="${p.accent}" opacity="${sketch ? 0.05 : 0.06}">${String(index + 1).padStart(2, '0')}</text>`
   );
 
   const tileY = PAD + 26;
@@ -590,7 +608,7 @@ function renderContent(p, st, sketch, grid, index, { title, body, icon, bullets,
     y += 96;
     const val = statVal;
     out.push(
-      `<text x="${PAD}" y="${y}" font-family="${FONT}" font-size="88" font-weight="800" fill="${p.fg}">${esc(val)}</text>`
+      `<text x="${PAD}" y="${y}" font-family="${p.hfont}" font-size="88" font-weight="800" fill="${p.fg}">${esc(val)}</text>`
     );
     // 0.7 width factor for the heavy 800-weight number (wide glyphs like % / x)
     // + a 44px gap so the label never kisses the number.
@@ -599,7 +617,7 @@ function renderContent(p, st, sketch, grid, index, { title, body, icon, bullets,
     const labLines = wrap(stat.label || '', labChars, 2);
     const labStart = y - 30 - (labLines.length - 1) * 19; // vertically centered on the number
     out.push(
-      `<text x="${labX}" y="${labStart}" font-family="${FONT}" font-size="30" font-weight="600" fill="${p.muted}">${tspans(labLines, labX, '1.3em')}</text>`
+      `<text x="${labX}" y="${labStart}" font-family="${p.font}" font-size="30" font-weight="600" fill="${p.muted}">${tspans(labLines, labX, '1.3em')}</text>`
     );
   }
 
@@ -622,7 +640,7 @@ function renderContent(p, st, sketch, grid, index, { title, body, icon, bullets,
       out.push(`<circle cx="${PAD + 9}" cy="${y - 12}" r="9" fill="${mc}"/>`);
     }
     out.push(
-      `<text x="${PAD + 42}" y="${y}" font-family="${FONT}" font-size="${bodySize}" font-weight="500" fill="${p.fg}">${tspans(lines, PAD + 42, '1.34em')}</text>`
+      `<text x="${PAD + 42}" y="${y}" font-family="${p.font}" font-size="${bodySize}" font-weight="500" fill="${p.fg}">${tspans(lines, PAD + 42, '1.34em')}</text>`
     );
     y += (lines.length - 1) * (bodySize * 1.34) + 78;
     bi++;
@@ -646,7 +664,7 @@ function renderCta(p, st, sketch, { title, body, icon, brandHandle, brandHandleT
   const bodyFit = fitParagraph(body, { maxW: SIZE - PAD * 2, availH: bodyAvailH, max: 36, min: 22, lhFactor: 1.36 });
   if (bodyFit.lines.length) {
     out.push(
-      `<text x="${PAD}" y="${y}" font-family="${FONT}" font-size="${bodyFit.size}" font-weight="500" fill="${p.accent}">${tspans(bodyFit.lines, PAD, '1.36em')}</text>`
+      `<text x="${PAD}" y="${y}" font-family="${p.font}" font-size="${bodyFit.size}" font-weight="500" fill="${p.accent}">${tspans(bodyFit.lines, PAD, '1.36em')}</text>`
     );
     y += (bodyFit.lines.length - 1) * (bodyFit.size * 1.36) + 78;
   }
@@ -666,12 +684,12 @@ function renderCta(p, st, sketch, { title, body, icon, brandHandle, brandHandleT
       out.push(
         `<rect x="${PAD}" y="${y}" width="${w}" height="60" rx="30" fill="${p.accent}" opacity="0.14" filter="url(#rough)"/>` +
         `<rect x="${PAD}" y="${y}" width="${w}" height="60" rx="30" fill="none" stroke="${p.accent}" stroke-width="2.6" filter="url(#rough)"/>` +
-        `<text x="${PAD + w / 2}" y="${ty}" text-anchor="middle" font-family="${FONT}" font-size="${fs}" font-weight="700" fill="${p.accent}">${esc(label)}</text>`
+        `<text x="${PAD + w / 2}" y="${ty}" text-anchor="middle" font-family="${p.hfont}" font-size="${fs}" font-weight="700" fill="${p.accent}">${esc(label)}</text>`
       );
     } else {
       out.push(
         `<rect x="${PAD}" y="${y}" width="${w}" height="60" rx="30" fill="${p.accent}"/>` +
-        `<text x="${PAD + w / 2}" y="${ty}" text-anchor="middle" font-family="${FONT}" font-size="${fs}" font-weight="700" fill="${p.dark ? p.bg : '#ffffff'}">${esc(label)}</text>`
+        `<text x="${PAD + w / 2}" y="${ty}" text-anchor="middle" font-family="${p.hfont}" font-size="${fs}" font-weight="700" fill="${p.dark ? p.bg : '#ffffff'}">${esc(label)}</text>`
       );
     }
   }
@@ -687,8 +705,9 @@ function renderCta(p, st, sketch, { title, body, icon, brandHandle, brandHandleT
  * @param {{colorTheme?:string, brandHandle?:string|null, index:number, total:number}} opts
  * @returns {string} raw SVG
  */
-function buildCarouselSlideSvg(slide, { colorTheme = 'dark_tech', brandHandle = null, brandHandleType = 'account', index = 0, total = 1, gradientPreset = 'indigo', meshLayout = 'corners' } = {}) {
+function buildCarouselSlideSvg(slide, { colorTheme = 'dark_tech', brandHandle = null, brandHandleType = 'account', index = 0, total = 1, gradientPreset = 'indigo', meshLayout = 'corners', fontStyle = 'classic' } = {}) {
   const layout = MESH_LAYOUTS.includes(meshLayout) ? meshLayout : 'corners';
+  const fonts = resolveFonts(fontStyle);
   const sketch = colorTheme === 'sketch_notes';
   const grid = colorTheme === 'grid_light';
   const gradientMesh = colorTheme === 'gradient_mesh';
@@ -701,6 +720,9 @@ function buildCarouselSlideSvg(slide, { colorTheme = 'dark_tech', brandHandle = 
   if (gradientTheme) {
     p = { ...p, accent: gradientMesh ? G.onDark : G.onLight, accent2: gradientMesh ? G.stops[2] : G.stops[0] };
   }
+  // Carry the chosen font pairing on the palette so every slide helper (which
+  // already receives `p`) can use p.hfont for titles/labels and p.font for body.
+  p = { ...p, font: fonts.body, hfont: fonts.heading };
   const st = STYLE[colorTheme] || STYLE.dark_tech;
   const s = sanitizeSlide(slide || {});
   const kind = s.kind || (index === 0 ? 'cover' : index === total - 1 ? 'cta' : 'content');

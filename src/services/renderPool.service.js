@@ -17,6 +17,8 @@ const os = require('os');
 const PiscinaImport = require('piscina');
 const Piscina = PiscinaImport.Piscina || PiscinaImport;
 
+const { resvgFontOption } = require('../constants/fonts');
+
 const pool = new Piscina({
   filename: path.resolve(__dirname, '../workers/render.worker.js'),
   // Leave one core for the main thread; always at least one worker.
@@ -49,7 +51,7 @@ function rasterize(svg, width, background) {
   svg = normalizeFontWeights(svg);
   return runOrInline('rasterize', { svg, width, background }, () => {
     const { Resvg } = require('@resvg/resvg-js');
-    const opts = { fitTo: { mode: 'width', value: width } };
+    const opts = { fitTo: { mode: 'width', value: width }, font: resvgFontOption() };
     if (background) opts.background = background;
     return new Resvg(svg, opts).render().asPng();
   });

@@ -82,6 +82,7 @@ const generate = async (req, res) => {
       generateImage: parsed.generateImage ?? false,
       colorTheme: parsed.colorTheme ?? 'dark_tech',
       gradientPreset: parsed.gradientPreset ?? 'indigo',
+      fontStyle: parsed.fontStyle ?? 'classic',
       brandHandle: parsed.brandHandle ?? null,
       provider: parsed.provider,
     });
@@ -217,10 +218,11 @@ const regenerateImage = async (req, res) => {
     const firstParagraph = post.content.slice(0, 1400);
     const colorTheme = req.body?.colorTheme || post.colorTheme || 'dark_tech';
     const gradientPreset = req.body?.gradientPreset || post.gradientPreset || 'indigo';
+    const fontStyle = req.body?.fontStyle || post.fontStyle || 'classic';
     const brandHandle = req.body?.brandHandle !== undefined ? req.body.brandHandle : (post.brandHandle || null);
     const provider = req.body?.provider;
     const { imagePrompt, buffer, ext, mimeType, costUsd = 0, inputTokens = 0, outputTokens = 0 } =
-      await AgentService.generatePostImage(post.topic, firstParagraph, colorTheme, brandHandle, provider, gradientPreset);
+      await AgentService.generatePostImage(post.topic, firstParagraph, colorTheme, brandHandle, provider, gradientPreset, fontStyle);
     const { fileId, viewUrl } = await uploadImage(buffer, `post-${post._id}-${Date.now()}.${ext}`, mimeType);
 
     post.imageGoogleDriveId = fileId;
@@ -229,6 +231,7 @@ const regenerateImage = async (req, res) => {
     post.includeImage = true;
     post.colorTheme = colorTheme;
     post.gradientPreset = gradientPreset;
+    post.fontStyle = fontStyle;
     post.brandHandle = brandHandle;
     post.aiCostUsd = (post.aiCostUsd || 0) + costUsd;
     post.aiInputTokens = (post.aiInputTokens || 0) + inputTokens;
@@ -238,7 +241,7 @@ const regenerateImage = async (req, res) => {
     res.status(200).json({
       success: true,
       message: 'Image regenerated.',
-      data: { imageGoogleDriveId: fileId, imageGoogleDriveUrl: viewUrl, imagePrompt, colorTheme, gradientPreset, brandHandle },
+      data: { imageGoogleDriveId: fileId, imageGoogleDriveUrl: viewUrl, imagePrompt, colorTheme, gradientPreset, fontStyle, brandHandle },
     });
   } catch (error) {
     handleError(res, error, 'regenerateImage');
@@ -257,6 +260,7 @@ const imageVariants = async (req, res) => {
         themes: Array.isArray(req.body?.themes) ? req.body.themes : undefined,
         colorTheme: req.body?.colorTheme,
         gradientPreset: req.body?.gradientPreset,
+        fontStyle: req.body?.fontStyle,
         brandHandle: req.body?.brandHandle,
         provider: req.body?.provider,
       },

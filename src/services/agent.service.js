@@ -25,7 +25,8 @@ const { LinkedInService } = require('./linkedin.service');
 const renderPool = require('./renderPool.service');
 const { buildCarouselSlideSvg } = require('./carouselSlide.service');
 const { generateImage } = require('./huggingface.service');
-const { buildInfographicSvg } = require('./infographic.service');
+const { buildInfographicSvg, sanitizeSvgTextNodes } = require('./infographic.service');
+const { resolveFonts } = require('../constants/fonts');
 const { uploadImage, deleteImage, downloadImage } = require('./googleDrive.service');
 const CreditService = require('./credit.service');
 const { logger } = require('../utils/logger');
@@ -321,7 +322,7 @@ class AgentService {
    * no AI pipeline, no credit. Content is run through LinkedIn formatting so
    * *markers* render as Unicode bold. Topic is derived from the text if absent.
    */
-  static async createManualPost({ linkedinUserId, content, topic, hashtags = [], colorTheme = 'dark_tech', gradientPreset = 'indigo', brandHandle = null }) {
+  static async createManualPost({ linkedinUserId, content, topic, hashtags = [], colorTheme = 'dark_tech', gradientPreset = 'indigo', fontStyle = 'classic', brandHandle = null }) {
     const formatted = applyLinkedInFormatting(String(content).trim());
     const derivedTopic = (topic && topic.trim())
       || formatted.replace(/\s+/g, ' ').trim().slice(0, 80)
@@ -340,6 +341,7 @@ class AgentService {
       hashtags: cleanTags,
       colorTheme,
       gradientPreset,
+      fontStyle,
       brandHandle: brandHandle || null,
       status: 'DRAFT',
     });
@@ -354,7 +356,7 @@ class AgentService {
    * The user reviews/edits the content, then calls publish or schedule.
    */
   static async generateDraft(input) {
-    const { linkedinUserId, mode, topic, postType, brief, generateImage = false, colorTheme = 'dark_tech', gradientPreset = 'indigo', brandHandle = null, provider, source = 'manual', onProgress = () => {} } = input;
+    const { linkedinUserId, mode, topic, postType, brief, generateImage = false, colorTheme = 'dark_tech', gradientPreset = 'indigo', fontStyle = 'classic', brandHandle = null, provider, source = 'manual', onProgress = () => {} } = input;
     const aiProvider = resolveProvider(provider);
 
     const post = new Post({
@@ -366,6 +368,7 @@ class AgentService {
       brief,
       colorTheme,
       gradientPreset,
+      fontStyle,
       brandHandle: brandHandle || null,
       status: 'DRAFT',
     });
@@ -502,7 +505,7 @@ class AgentService {
         // Pass the whole post (capped) so the infographic content is specific.
         const postExcerpt = finalContent.slice(0, 1400);
         const { imagePrompt, buffer, ext, mimeType, costUsd = 0, inputTokens = 0, outputTokens = 0 } =
-          await AgentService.generatePostImage(topic, postExcerpt, colorTheme, brandHandle, aiProvider, gradientPreset);
+          await AgentService.generatePostImage(topic, postExcerpt, colorTheme, brandHandle, aiProvider, gradientPreset, fontStyle);
         postCostUsd += costUsd;
         postInputTokens += inputTokens;
         postOutputTokens += outputTokens;
@@ -644,7 +647,7 @@ class AgentService {
    * Fallback: diffusion model (FLUX/Pollinations) abstract art if SVG fails.
    * Returns { imagePrompt, buffer, ext, mimeType }.
    */
-  static async generatePostImage(topic, firstParagraph, colorTheme = 'dark_tech', brandHandle = null, provider, gradientPreset = 'indigo') {
+  static async generatePostImage(topic, firstParagraph, colorTheme = 'dark_tech', brandHandle = null, provider, gradientPreset = 'indigo', fontStyle = 'classic') {
     const theme = COLOR_THEMES[colorTheme] || COLOR_THEMES.dark_tech;
     const aiProvider = resolveProvider(provider);
 
@@ -675,7 +678,7 @@ class AgentService {
         const svgResult = await llmDirect({
           provider: aiProvider,
           model: modelFor(aiProvider, 'svg'),
-          system: getSvgInfographicPrompt(colorTheme, gradientPreset),
+          system: getSvgInfographicPrompt(colorTheme, gradientPreset, resolveFonts(fontStyle)),
           user: `Topic: ${topic}\n\nFirst paragraph: ${firstParagraph}\n\n${cornerHandleLine}`,
           maxTokens: 8192,
         });
@@ -686,7 +689,9 @@ class AgentService {
 
         const match = svgResult.text.trim().match(/<svg[\s\S]*<\/svg>/i);
         if (!match) throw new Error('Model did not return valid SVG.');
-        svg = match[0];
+        // Map any out-of-font glyphs in the model's <text> nodes (en-dash, arrows,
+        // emoji, …) to safe equivalents so a Claude infographic can't tofu either.
+        svg = sanitizeSvgTextNodes(match[0]);
       } else {
         // Free path: model writes structured JSON content (on the strong write
         // model for depth), code renders the layout. Open models (gpt-oss) drift
@@ -732,7 +737,7 @@ class AgentService {
           throw new Error('Model did not return parseable infographic JSON.');
         }
         if (brandHandle) content.brandHandle = brandHandle;
-        svg = buildInfographicSvg(content, colorTheme, gradientPreset);
+        svg = buildInfographicSvg(content, colorTheme, gradientPreset, fontStyle);
       }
 
       // Render at 2x the 1200-wide canvas for crisp, retina-quality text. Runs on
@@ -928,13 +933,16 @@ class AgentService {
    * Returns { variants: [{ imageGoogleDriveId, imageGoogleDriveUrl, imagePrompt }], ... }.
    */
   static async generateImageVariants(postId, linkedinUserId, opts = {}) {
-    const { count = 3, themes, colorTheme, gradientPreset, brandHandle, provider, onProgress = () => {} } = opts;
+    const { count = 3, themes, colorTheme, gradientPreset, fontStyle, brandHandle, provider, onProgress = () => {} } = opts;
     const post = await Post.findOne({ _id: postId, linkedinUserId });
     if (!post) throw new Error('[Agent] Post not found.');
     if (!post.content) throw new Error('[Agent] Post has no content to generate an image for.');
 
     const firstParagraph = post.content.slice(0, 1400);
     const bh = brandHandle !== undefined ? brandHandle : (post.brandHandle || null);
+    // Font pairing is uniform across variants (theme is what varies); fall back to
+    // the post's saved style so re-rolls keep the same typography.
+    const font = fontStyle || post.fontStyle || 'classic';
 
     // Build the list of (theme, gradient) jobs. Two modes:
     //  - DISTINCT THEMES: caller passes `themes: [{colorTheme, gradientPreset}]`
@@ -961,7 +969,7 @@ class AgentService {
       const job = jobs[i];
       onProgress(Math.round((i / jobs.length) * 100), `Rendering cover ${i + 1} of ${jobs.length}`);
       const { imagePrompt, buffer, ext, mimeType, costUsd = 0, inputTokens = 0, outputTokens = 0 } =
-        await AgentService.generatePostImage(post.topic, firstParagraph, job.colorTheme, bh, provider, job.gradientPreset);
+        await AgentService.generatePostImage(post.topic, firstParagraph, job.colorTheme, bh, provider, job.gradientPreset, font);
       const { fileId, viewUrl } = await uploadImage(buffer, `post-${post._id}-var${i}-${Date.now()}.${ext}`, mimeType);
       variants.push({
         imageGoogleDriveId: fileId,
@@ -978,6 +986,7 @@ class AgentService {
     post.aiInputTokens = (post.aiInputTokens || 0) + totalIn;
     post.aiOutputTokens = (post.aiOutputTokens || 0) + totalOut;
     post.brandHandle = bh;
+    post.fontStyle = font;
     await post.save();
     console.log(`[Agent] Generated ${variants.length} image variant(s) for post ${post._id}.`);
     return { variants, brandHandle: bh };
@@ -1146,6 +1155,7 @@ class AgentService {
       colorTheme = 'dark_tech',
       gradientPreset = 'indigo',
       meshLayout = 'corners',
+      fontStyle = 'classic',
       brandHandle = null,
       brandHandleType = 'account',
       source = 'manual',
@@ -1285,7 +1295,7 @@ class AgentService {
               bullets: Array.isArray(sp.bullets) ? sp.bullets : [],
               stat: sp.stat || null,
             },
-            { colorTheme, gradientPreset, meshLayout, brandHandle, brandHandleType, index: i, total: slides.length }
+            { colorTheme, gradientPreset, meshLayout, fontStyle, brandHandle, brandHandleType, index: i, total: slides.length }
           );
           // Render the 1080² SVG at 2x for crisp, retina-quality slide images
           // (on a worker thread so it doesn't block the event loop).
@@ -1323,6 +1333,7 @@ class AgentService {
       colorTheme,
       gradientPreset,
       meshLayout,
+      fontStyle,
       brandHandle: brandHandle || null,
       content: applyLinkedInFormatting(captionWithTags),
       hashtags,
@@ -1403,6 +1414,7 @@ class AgentService {
             colorTheme: post.colorTheme,
             gradientPreset: post.gradientPreset,
             meshLayout: post.meshLayout,
+            fontStyle: post.fontStyle,
             brandHandle: post.brandHandle,
             brandHandleType: post.brandHandleType,
             index: i,

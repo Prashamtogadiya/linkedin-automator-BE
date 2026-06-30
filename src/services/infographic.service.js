@@ -18,6 +18,7 @@
 // ---------------------------------------------------------------------------
 
 const { resolveGradient } = require('../constants/gradients');
+const { resolveFonts } = require('../constants/fonts');
 
 const PALETTES = {
   dark_tech:    { dark: true,  bg: '#0b1220', bg2: '#111a2e', accent: '#38bdf8', accent2: '#818cf8' },
@@ -114,9 +115,52 @@ function normalizeStyledUnicode(s) {
   return out;
 }
 
+// Map typographic specials the LLM emits to glyphs the bundled latin fonts
+// actually contain, then drop anything still outside that safe set. The bundled
+// subsets (Inter/Poppins/Space Grotesk/Lora/…) lack many General-Punctuation /
+// Symbol / Arrow / emoji glyphs, so an en-dash, a non-breaking/thin space, a
+// curly quote, "→" or an emoji would otherwise rasterize as a tofu box (□/▯).
+// This guarantees ZERO missing-glyph boxes across all five font presets — pure
+// string ops, no extra fonts, so it adds no weight.
+function sanitizeRenderText(s) {
+  // Codepoint-based so the source stays pure ASCII (no fragile escapes). Maps
+  // typographic specials the LLM emits to glyphs the bundled latin subsets
+  // actually contain, then drops anything still outside that safe set, so no
+  // missing glyph can ever rasterize as a tofu box across the five presets.
+  let out = "";
+  for (const ch of String(s ?? '')) {
+    const cp = ch.codePointAt(0);
+    if (cp === 9 || cp === 10 || cp === 13) { out += ch; continue; } // tab/newline/cr
+    if ((cp >= 0x2010 && cp <= 0x2015) || cp === 0x2212 || cp === 0x2043 || cp === 0x2E3A || cp === 0x2E3B) { out += "-"; continue; } // dashes/minus
+    if (cp === 0x00A0 || cp === 0x1680 || (cp >= 0x2000 && cp <= 0x200A) || cp === 0x202F || cp === 0x205F || cp === 0x3000) { out += " "; continue; } // exotic spaces
+    if ((cp >= 0x200B && cp <= 0x200D) || cp === 0x2060 || cp === 0xFEFF) { continue; } // zero-width/joiners/BOM
+    if (cp === 0x2018 || cp === 0x2019 || cp === 0x201A || cp === 0x201B || cp === 0x2032 || cp === 0x2035) { out += String.fromCharCode(39); continue; } // curly single quotes
+    if (cp === 0x201C || cp === 0x201D || cp === 0x201E || cp === 0x201F || cp === 0x2033 || cp === 0x2036) { out += String.fromCharCode(34); continue; } // curly double quotes
+    if (cp === 0x2026) { out += "..."; continue; } // ellipsis
+    if (cp === 0x2022 || cp === 0x2023 || cp === 0x2027 || cp === 0x25CF || cp === 0x25AA || cp === 0x00B7) { out += "-"; continue; } // bullets/mid-dots
+    if (cp === 0x2192 || cp === 0x27A1 || cp === 0x2794 || cp === 0x21D2) { out += "->"; continue; } // right arrows
+    if (cp === 0x2190 || cp === 0x21D0) { out += "<-"; continue; } // left arrows
+    if (cp === 0x2713 || cp === 0x2714 || cp === 0x2705) { continue; } // check marks (drawn as shapes)
+    if (cp === 0x2717 || cp === 0x2718 || cp === 0x274C) { out += "x"; continue; } // crosses
+    if (cp < 0x20 || cp === 0x7F) { continue; } // other control chars
+    if (cp <= 0x024F || cp === 0x20AC || cp === 0x2122) { out += ch; continue; } // ASCII + Latin-1/Ext-A/B + euro/tm
+    // anything else (emoji, CJK, symbols, leftover arrows) is dropped
+  }
+  return out;
+}
+
 const esc = (s) =>
-  normalizeStyledUnicode(s)
+  sanitizeRenderText(normalizeStyledUnicode(s))
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+// Sanitize the text BETWEEN tags of an arbitrary SVG (e.g. a Claude freehand
+// infographic whose <text> nodes don't pass through esc). Only element content
+// can require a font glyph — path data / coords / colors live in attributes —
+// so mapping inner runs guarantees no tofu glyph from the model's SVG either.
+// Entities (&amp; etc.) are ASCII and pass through untouched.
+function sanitizeSvgTextNodes(svg) {
+  return String(svg).replace(/>([^<]+)</g, (_, inner) => '>' + sanitizeRenderText(inner) + '<');
+}
 
 // Strip markdown emphasis markers the LLM leaves in content JSON. Without this,
 // some headings/labels render a literal "**X**" while others render "X" — which
@@ -320,10 +364,12 @@ function gradientAuroraBg(W, H, G) {
 // Every section is OPTIONAL with graceful fallback, and the canvas HEIGHT grows
 // to fit the content (no truncation, no overlap — y advances section by section).
 // ---------------------------------------------------------------------------
-function buildDevPosterSvg(c) {
+function buildDevPosterSvg(c, fonts) {
   const W = 1200, PAD = 56, innerW = W - PAD * 2;
-  const FONT = 'Arial, Helvetica, sans-serif';
-  const MONO = "Consolas, 'DejaVu Sans Mono', 'Liberation Mono', monospace";
+  fonts = fonts || resolveFonts();
+  const FONT = fonts.body;      // body / descriptions / table cells
+  const HFONT = fonts.heading;  // titles / labels / numbers
+  const MONO = fonts.mono;      // code blocks
   const NAVY = '#0f1734', BODY = '#475569', MUTED = '#64748b', LINE = '#e6e8f0', BG2 = '#f6f7fb';
   const PAL = ['#4f46e5', '#ec4899', '#10b981', '#8b5cf6']; // indigo / pink / green / violet
   const GREEN = '#10b981', RED = '#ef4444';
@@ -343,13 +389,13 @@ function buildDevPosterSvg(c) {
     let lx = x, badge = '';
     if (num != null) {
       badge = `<rect x="${x}" y="${by - 23}" width="30" height="30" rx="8" fill="${color}" opacity="0.16"/>` +
-        `<text x="${x + 15}" y="${by}" text-anchor="middle" font-family="${FONT}" font-size="18" font-weight="800" fill="${color}">${num}</text>`;
+        `<text x="${x + 15}" y="${by}" text-anchor="middle" font-family="${HFONT}" font-size="18" font-weight="800" fill="${color}">${num}</text>`;
       lx = x + 42;
     }
     const t = String(text).toUpperCase();
     const lw = t.length * 11.5 + 14;
     out.push(badge +
-      `<text x="${lx}" y="${by}" font-family="${FONT}" font-size="18" font-weight="800" letter-spacing="2" fill="${color}">${esc(t)}</text>` +
+      `<text x="${lx}" y="${by}" font-family="${HFONT}" font-size="18" font-weight="800" letter-spacing="2" fill="${color}">${esc(t)}</text>` +
       `<line x1="${Math.min(lx + lw, x + w - 8)}" y1="${by - 6}" x2="${x + w}" y2="${by - 6}" stroke="${color}" stroke-width="1.4" opacity="0.25"/>`);
     return 34; // height the label occupies
   };
@@ -374,7 +420,7 @@ function buildDevPosterSvg(c) {
     out.push(`<rect x="0" y="0" width="${W}" height="${bandH}" fill="${NAVY}"/>`);
     out.push(`<rect x="${bx}" y="${by}" width="${bsz}" height="${bsz}" rx="16" fill="${PAL[0]}"/>`);
     out.push(iconSvg(c.badgeIcon || 'shield', bx + 18, by + 18, 28, '#ffffff', false));
-    out.push(`<text x="${PAD}" y="${eyeY}" font-family="${FONT}" font-size="20" font-weight="700" letter-spacing="3" fill="#a5b4fc">${esc(eye)}</text>`);
+    out.push(`<text x="${PAD}" y="${eyeY}" font-family="${HFONT}" font-size="20" font-weight="700" letter-spacing="3" fill="#a5b4fc">${esc(eye)}</text>`);
     let spans = '';
     tLines.forEach((ln, i) => {
       if (i === 0 && goldFirst && ln.startsWith(words[0])) {
@@ -383,7 +429,7 @@ function buildDevPosterSvg(c) {
         spans += `<tspan x="${PAD}"${i ? ' dy="1.05em"' : ''} fill="#ffffff">${esc(ln)}</tspan>`;
       }
     });
-    out.push(`<text x="${PAD}" y="${titleY}" font-family="${FONT}" font-size="${tSize}" font-weight="800">${spans}</text>`);
+    out.push(`<text x="${PAD}" y="${titleY}" font-family="${HFONT}" font-size="${tSize}" font-weight="800">${spans}</text>`);
     if (mSub.length) out.push(`<text x="${PAD}" y="${subY}" font-family="${FONT}" font-size="24" font-weight="400" fill="#b8c0e0">${tspans(mSub, PAD, '1.3em')}</text>`);
     y = bandH + 36;
   }
@@ -412,7 +458,7 @@ function buildDevPosterSvg(c) {
         const w = t.length * 10 + 26;
         if (px + w > rx + rightW) return;
         out.push(`<rect x="${px}" y="${pillY}" width="${w}" height="34" rx="8" fill="${acc(i)}" opacity="0.14"/>`);
-        out.push(`<text x="${px + w / 2}" y="${pillY + 23}" text-anchor="middle" font-family="${FONT}" font-size="14" font-weight="800" fill="${acc(i)}">${esc(t)}</text>`);
+        out.push(`<text x="${px + w / 2}" y="${pillY + 23}" text-anchor="middle" font-family="${HFONT}" font-size="14" font-weight="800" fill="${acc(i)}">${esc(t)}</text>`);
         px += w + 12;
       });
       // part columns: numbered title + code box (light, tinted) + desc
@@ -423,7 +469,7 @@ function buildDevPosterSvg(c) {
       parts.forEach((pt, i) => {
         const cx = rx + i * (cw + cgap);
         const col = acc(i);
-        out.push(`<text x="${cx}" y="${colTop + 16}" font-family="${FONT}" font-size="15" font-weight="800" fill="${col}">${esc(((i + 1) + '. ' + String(pt.name || '').toUpperCase()).slice(0, 22))}</text>`);
+        out.push(`<text x="${cx}" y="${colTop + 16}" font-family="${HFONT}" font-size="15" font-weight="800" fill="${col}">${esc(((i + 1) + '. ' + String(pt.name || '').toUpperCase()).slice(0, 22))}</text>`);
         let by2 = colTop + 30, bottom = by2;
         const code = (pt.code || '').toString();
         if (code) {
@@ -467,18 +513,18 @@ function buildDevPosterSvg(c) {
       const x = PAD + i * (pw + gap);
       out.push(`<rect x="${x}" y="${y}" width="${pw}" height="${ph}" rx="16" fill="${col}" fill-opacity="0.05" stroke="${col}" stroke-opacity="0.22" stroke-width="1.3"/>`);
       let cy = y + 36;
-      out.push(`<text x="${x + 24}" y="${cy}" font-family="${FONT}" font-size="20" font-weight="800" fill="${col}">${esc(String(pn.title || '').slice(0, 42))}</text>`);
+      out.push(`<text x="${x + 24}" y="${cy}" font-family="${HFONT}" font-size="20" font-weight="800" fill="${col}">${esc(String(pn.title || '').slice(0, 42))}</text>`);
       const d = wrap(pn.desc || '', chars(pw - 48, 16), 2);
       if (d.length) { out.push(`<text x="${x + 24}" y="${cy + 24}" font-family="${FONT}" font-size="16" fill="${BODY}">${tspans(d, x + 24, '1.35em')}</text>`); cy += 24 + (d.length - 1) * 22; }
       cy += 14;
       const pros = (pn.pros || []).slice(0, 3), cons = (pn.cons || []).slice(0, 3);
       if (pros.length) {
-        cy += 22; out.push(`<text x="${x + 24}" y="${cy}" font-family="${FONT}" font-size="13" font-weight="800" letter-spacing="1" fill="${GREEN}">ADVANTAGES</text>`);
+        cy += 22; out.push(`<text x="${x + 24}" y="${cy}" font-family="${HFONT}" font-size="13" font-weight="800" letter-spacing="1" fill="${GREEN}">ADVANTAGES</text>`);
         pros.forEach((pr) => { cy += 26; out.push(tick(x + 24, cy - 5, GREEN) + `<text x="${x + 46}" y="${cy}" font-family="${FONT}" font-size="15" fill="${BODY}">${esc(String(pr).slice(0, chars(pw - 70, 15)))}</text>`); });
         cy += 6;
       }
       if (cons.length) {
-        cy += 22; out.push(`<text x="${x + 24}" y="${cy}" font-family="${FONT}" font-size="13" font-weight="800" letter-spacing="1" fill="${RED}">DISADVANTAGES</text>`);
+        cy += 22; out.push(`<text x="${x + 24}" y="${cy}" font-family="${HFONT}" font-size="13" font-weight="800" letter-spacing="1" fill="${RED}">DISADVANTAGES</text>`);
         cons.forEach((cr) => { cy += 26; out.push(cross(x + 25, cy - 5, RED) + `<text x="${x + 46}" y="${cy}" font-family="${FONT}" font-size="15" fill="${BODY}">${esc(String(cr).slice(0, chars(pw - 70, 15)))}</text>`); });
         cy += 6;
       }
@@ -499,7 +545,7 @@ function buildDevPosterSvg(c) {
       out.push(`<circle cx="${cx}" cy="${cyc}" r="${r}" fill="${acc(i)}" opacity="0.14"/>`);
       out.push(iconSvg(s.icon || 'bolt', cx - 16, cyc - 16, 32, acc(i), false));
       const lab = wrap(`${i + 1}. ${s.label || ''}`, Math.floor(cw / 8), 2);
-      out.push(`<text x="${cx}" y="${cyc + r + 22}" text-anchor="middle" font-family="${FONT}" font-size="14" font-weight="700" fill="${NAVY}">${tspans(lab, cx, '1.2em')}</text>`);
+      out.push(`<text x="${cx}" y="${cyc + r + 22}" text-anchor="middle" font-family="${HFONT}" font-size="14" font-weight="700" fill="${NAVY}">${tspans(lab, cx, '1.2em')}</text>`);
       if (i < n - 1) {
         const ax = PAD + i * (cw + gap) + cw + 2, ax2 = ax + gap - 4;
         out.push(`<path d="M${ax} ${cyc}H${ax2}" stroke="${MUTED}" stroke-width="2.4" stroke-linecap="round"/><path d="M${ax2 - 6} ${cyc - 5}L${ax2} ${cyc}L${ax2 - 6} ${cyc + 5}" fill="none" stroke="${MUTED}" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>`);
@@ -527,7 +573,7 @@ function buildDevPosterSvg(c) {
     const rows = (Array.isArray(tb.rows) ? tb.rows : []).slice(0, 7).map((r) => (Array.isArray(r) ? r : []).slice(0, cols.length));
     const n = cols.length || 1, colW = Math.floor(w / n), headH = 44, rowH = 40;
     out.push(`<rect x="${x}" y="${top}" width="${w}" height="${headH}" rx="8" fill="${NAVY}"/>`);
-    cols.forEach((cn, i) => out.push(`<text x="${x + i * colW + 12}" y="${top + 28}" font-family="${FONT}" font-size="13.5" font-weight="800" fill="#ffffff">${esc(String(cn).slice(0, Math.floor((colW - 16) / 8)))}</text>`));
+    cols.forEach((cn, i) => out.push(`<text x="${x + i * colW + 12}" y="${top + 28}" font-family="${HFONT}" font-size="13.5" font-weight="800" fill="#ffffff">${esc(String(cn).slice(0, Math.floor((colW - 16) / 8)))}</text>`));
     let ry = top + headH;
     rows.forEach((row, ri) => {
       if (ri % 2 === 1) out.push(`<rect x="${x}" y="${ry}" width="${w}" height="${rowH}" fill="${BG2}"/>`);
@@ -562,7 +608,7 @@ function buildDevPosterSvg(c) {
     const fh = Math.max(92, 36 + ft.length * 30);
     out.push(`<rect x="${PAD}" y="${y}" width="${innerW}" height="${fh}" rx="14" fill="${NAVY}"/>`);
     out.push(`<rect x="${PAD}" y="${y}" width="7" height="${fh}" rx="3.5" fill="${PAL[0]}"/>`);
-    if (ft.length) out.push(`<text x="${PAD + 34}" y="${y + fh / 2 - (ft.length - 1) * 15 + 8}" font-family="${FONT}" font-size="22" font-weight="700" fill="#ffffff">${tspans(ft, PAD + 34, '1.3em')}</text>`);
+    if (ft.length) out.push(`<text x="${PAD + 34}" y="${y + fh / 2 - (ft.length - 1) * 15 + 8}" font-family="${HFONT}" font-size="22" font-weight="700" fill="#ffffff">${tspans(ft, PAD + 34, '1.3em')}</text>`);
     const brand = (c.brandHandle || '').trim();
     if (brand) out.push(`<text x="${W - PAD - 28}" y="${y + fh / 2 + 8}" text-anchor="end" font-family="${FONT}" font-size="17" font-weight="700" fill="#b8c0e0">${esc(brand.slice(0, 28))}</text>`);
     y += fh;
@@ -578,10 +624,11 @@ function buildDevPosterSvg(c) {
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">${out.join('')}</svg>`;
 }
 
-function buildInfographicSvg(content, themeKey = 'dark_tech', gradientPreset = 'indigo') {
+function buildInfographicSvg(content, themeKey = 'dark_tech', gradientPreset = 'indigo', fontStyle = 'classic') {
   // Strip markdown markers from all content strings so headings render uniformly.
   content = sanitizeContent(content || {});
-  if (themeKey === 'dev_poster') return buildDevPosterSvg(content);
+  const fonts = resolveFonts(fontStyle);
+  if (themeKey === 'dev_poster') return buildDevPosterSvg(content, fonts);
   const c = content;
   const sketch = themeKey === 'sketch_notes';
   const grid = themeKey === 'grid_light';
@@ -600,7 +647,8 @@ function buildInfographicSvg(content, themeKey = 'dark_tech', gradientPreset = '
   }
   const st = THEME_STYLE[themeKey] || THEME_STYLE.dark_tech;
   const W = 1200, H = 1500, PAD = 64, innerW = W - PAD * 2;
-  const FONT = 'Arial, Helvetica, sans-serif';
+  const FONT = fonts.body;      // body / subtitle / descriptions / pills
+  const HFONT = fonts.heading;  // eyebrow / title / section headers / card titles
 
   const flow = (Array.isArray(c.flow) ? c.flow : []).filter((f) => f && f.label).slice(0, 4);
   const cards = (Array.isArray(c.cards) && c.cards.length ? c.cards
@@ -658,7 +706,7 @@ function buildInfographicSvg(content, themeKey = 'dark_tech', gradientPreset = '
     }
     const labelW = t.length * 12.5 + 14;
     return badge +
-      `<text x="${labelX}" y="${y}" font-family="${FONT}" font-size="19" font-weight="700" letter-spacing="2" fill="${color}">${esc(t)}</text>` +
+      `<text x="${labelX}" y="${y}" font-family="${HFONT}" font-size="19" font-weight="700" letter-spacing="2" fill="${color}">${esc(t)}</text>` +
       `<line x1="${labelX + labelW}" y1="${y - 6}" x2="${W - PAD}" y2="${y - 6}" stroke="${color}" stroke-width="1.4" opacity="0.28"/>`;
   }
 
@@ -737,7 +785,7 @@ function buildInfographicSvg(content, themeKey = 'dark_tech', gradientPreset = '
     if (mSub.length) out.push(`<text x="${PAD}" y="${subY}" font-family="${FONT}" font-size="24" font-weight="400" fill="#b8c0e0">${tspans(mSub, PAD, '1.3em')}</text>`);
     y = bandH + 34;
   } else {
-    out.push(`<text x="${PAD}" y="${y}" font-family="${FONT}" font-size="22" font-weight="700" letter-spacing="3" fill="${p.accent}">${esc((c.eyebrow || 'INSIGHT').toUpperCase())}</text>`);
+    out.push(`<text x="${PAD}" y="${y}" font-family="${HFONT}" font-size="22" font-weight="700" letter-spacing="3" fill="${p.accent}">${esc((c.eyebrow || 'INSIGHT').toUpperCase())}</text>`);
     y += 26;
     const titleLines = wrap(c.title || 'Untitled', 18, 2);
     if (sketch) {
@@ -746,7 +794,7 @@ function buildInfographicSvg(content, themeKey = 'dark_tech', gradientPreset = '
         out.push(`<rect x="${PAD - 6}" y="${y + 14 + i * 75}" width="${w}" height="56" rx="8" fill="${p.accent}" opacity="0.22" filter="url(#rough)"/>`);
       });
     }
-    out.push(`<text x="${PAD}" y="${y + 58}" font-family="${FONT}" font-size="72" font-weight="800" fill="${p.title}">${tspans(titleLines, PAD, '1.04em')}</text>`);
+    out.push(`<text x="${PAD}" y="${y + 58}" font-family="${HFONT}" font-size="72" font-weight="800" fill="${p.title}">${tspans(titleLines, PAD, '1.04em')}</text>`);
     y += 58 + (titleLines.length - 1) * 75 + 26;
     const subLines = wrap(c.subtitle || '', 62, 2);
     if (subLines.length) {
@@ -804,7 +852,7 @@ function buildInfographicSvg(content, themeKey = 'dark_tech', gradientPreset = '
       out.push(
         pr.open +
         iconWithGlow(f.icon, bx + boxW / 2, y + 43, 42, col) +
-        `<text x="${bx + boxW / 2}" y="${y + 100}" text-anchor="middle" font-family="${FONT}" font-size="18" font-weight="700" fill="${p.title}">${tspans(wrap(f.label, Math.floor(boxW / 9), 2), bx + boxW / 2, '1.2em')}</text>` +
+        `<text x="${bx + boxW / 2}" y="${y + 100}" text-anchor="middle" font-family="${HFONT}" font-size="18" font-weight="700" fill="${p.title}">${tspans(wrap(f.label, Math.floor(boxW / 9), 2), bx + boxW / 2, '1.2em')}</text>` +
         pr.close
       );
       if (i < n - 1) {
@@ -860,7 +908,7 @@ function buildInfographicSvg(content, themeKey = 'dark_tech', gradientPreset = '
         iconTile +
         iconSvg(cd.icon, tileX + 12, tileY + 12, 28, col, sketch) +
         titleHi +
-        `<text x="${cx + 92}" y="${cy + 52}" font-family="${FONT}" font-size="23" font-weight="800" fill="${devPoster ? col : p.title}">${tspans(wrap(title, Math.floor((cardW - 110) / (23 * 0.55)), 1), cx + 92)}</text>` +
+        `<text x="${cx + 92}" y="${cy + 52}" font-family="${HFONT}" font-size="23" font-weight="800" fill="${devPoster ? col : p.title}">${tspans(wrap(title, Math.floor((cardW - 110) / (23 * 0.55)), 1), cx + 92)}</text>` +
         `<text x="${cx + 24}" y="${cy + 100}" font-family="${FONT}" font-size="18" font-weight="400" fill="${p.body}">${tspans(wrap(cd.desc || '', descChars, 2), cx + 24, '1.3em')}</text>` +
         pr.close
       );
@@ -920,4 +968,4 @@ function buildInfographicSvg(content, themeKey = 'dark_tech', gradientPreset = '
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">${out.join('')}</svg>`;
 }
 
-module.exports = { buildInfographicSvg, PALETTES, iconSvg, ICONS, esc, wrap, tspans };
+module.exports = { buildInfographicSvg, sanitizeSvgTextNodes, PALETTES, iconSvg, ICONS, esc, wrap, tspans };

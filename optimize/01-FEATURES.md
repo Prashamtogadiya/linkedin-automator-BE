@@ -8,9 +8,12 @@ Current capabilities (baseline — already built, do NOT re-list as features):
 - Text post generation (Claude 3-pass pipeline / Groq 1-pass), Tavily research, hashtags
 - Carousel generation (text + image slides), Drive-hosted slide images, PDF document publishing
 - Cover image generation (SVG infographic + diffusion fallback)
+- **Color themes** incl. gradient themes — Glow Gradient (`gradient_mesh`), Geo Shapes (`gradient_geo`), Mesh Gradient (`gradient_aurora`) — each with a pickable gradient color preset; Mesh Gradient also has a blob-placement layout (corners / bloom / band / mesh)
+- **Font style pairing** (5 presets: Classic / Friendly / Editorial / Bold / Tech) for images + carousels — each preset is a heading + body font pair, bundled and rendered server-side; see **F14** below
 - Autopilot (per-user scheduled auto-generation, approval or auto-publish)
 - Scheduling + per-minute scheduler, manual posts (Prompt Studio), AI hooks/transform tools
 - Shared Anthropic credit ledger, LinkedIn OAuth + publish (text/image/document)
+- Background job queue (in-process default, auto-upgrades to BullMQ+Redis) — F6 below
 
 ---
 
@@ -244,6 +247,42 @@ Current capabilities (baseline — already built, do NOT re-list as features):
 
 ---
 
+### F14. Font style (typography) selection for images & carousels — ✅ DONE
+**Status:** Implemented end-to-end across every image/PDF surface, with a live in-app preview.
+
+**What:** Let the user pick the **typeface** of the generated image and carousel, not just the colors. A choice is a curated **pair** — a display font for headings/labels/numbers + a readable font for body/bullets. Code blocks always stay monospace. Five presets:
+
+| Preset | Heading font | Body font | Feel |
+|--------|--------------|-----------|------|
+| Classic | Inter | Inter | Clean modern sans (default) |
+| Friendly | Poppins | Poppins | Rounded, approachable |
+| Editorial | Playfair Display | Lora | Elegant serif, magazine |
+| Bold | Montserrat | Inter | Strong display headlines |
+| Tech | Space Grotesk | Inter | Modern techy headings |
+
+**Why we needed it:** Before this, every image/carousel used one hard-coded font (Arial/system sans). Typography is a big part of "does this look designed". One dropdown lets a user match the look to their brand without us asking them to style each element — the user's exact concern ("we can't ask for each and everything") is handled by the heading/body pairing: **one pick styles the whole artifact consistently.**
+
+**Current state (after this feature):** `fontStyle` (default `'classic'`) is chosen in the UI and flows through generation → is stored on the post/autopilot config → applied at render time.
+
+**What it affects:**
+- **Backend:** new `constants/fonts.js` (presets + bundled `.ttf` files + the resvg font option); both renderers (`infographic.service.js`, `carouselSlide.service.js`) split text into heading-font vs body-font; the Claude SVG prompt (`systemPrompts.js`) is told which families to use; `agent.service.js` threads `fontStyle` through `generatePostImage` / `generateDraft` / `generateCarousel` / `generateImageVariants` / `renderCarouselToPdf`; persisted on `Post.fontStyle` + `Autopilot.fontStyle`; validated in `zodSchemas.js`; threaded in `agent.controller.js`; honoured by `autopilot.service.js`.
+- **Frontend:** new `FontPicker.tsx` (tile preview rendered in each preset's real fonts); wired into `GenerateForm`, `carousel/page.tsx`, `autopilot/page.tsx`, `PostReviewEditor.tsx`; types + plumbing in `api.ts`; preview-only Google-Fonts `<link>` in `layout.tsx`.
+
+**How it works (important detail):** resvg (our SVG→PNG renderer) does **not** read the OS font menu like a browser. So we **bundle the actual font files** (`linkb/src/assets/fonts/`, 10 static weights, ~440 KB total) and load them into every render. This makes the chosen font render **identically on any server** (the Windows dev box and the Linux prod box produce the same pixels). Preview in the browser uses Google Fonts purely for the picker tiles.
+
+**Glyph-safety (no broken boxes):** the bundled fonts are *latin subsets*, so a character the AI emits that isn't in the font (en-dash `–`, a non-breaking/thin space, curly quotes, `→`, an emoji) would otherwise render as a "tofu" box (▯). A normalization pass at the single text choke-point maps those to safe equivalents (`–`→`-`, `…`→`...`, `→`→`->`, fancy spaces→space, curly quotes→straight) and drops anything still outside the safe set — so **no preset can ever show a broken glyph**, and the user never has to regenerate for that. The carousel footer's heart/arrow are drawn as SVG shapes (not glyphs) for the same reason.
+
+**Does it affect content quality?** **No.** This is purely a *rendering* concern — it changes how text is drawn in the image/PDF, never what the AI writes. The post caption (LinkedIn feed text) is unaffected.
+
+**Optimization note:** fonts are read into buffers **once per worker** and reused on every render (no per-render disk I/O); ~440 KB resident. Pure string ops for glyph-safety. Adds negligible weight — see `02-OPTIMIZATIONS.md` → **O12**.
+
+**LinkedIn policy:** no new LinkedIn API calls; rendering only. All bundled fonts are **SIL Open Font License** (Inter, Poppins, Playfair Display, Lora, Montserrat, Space Grotesk, JetBrains Mono) → legal to bundle and redistribute. Fully compliant.
+
+**External:** none at runtime (fonts are vendored into the repo).
+**Complexity:** 3. **Time:** ~1 day (built).
+
+---
+
 ## Quick-reference matrix
 
 | # | Feature | Tier | Complexity | Time | Key dependency | Status |
@@ -261,10 +300,30 @@ Current capabilities (baseline — already built, do NOT re-list as features):
 | F11 | Multi-platform publish | 3 | 5 | 1–2 wk | per-platform OAuth | ⬜ |
 | F12 | Self-improving loop | 3 | 5 | 1–2 wk | F1 | ⬜ |
 | F13 | Teams / workspaces | 3 | 5 | 1–2 wk | authz refactor | ⬜ |
+| F14 | Font style (typography) for images/carousels | 1 | 3 | ~1 d | bundled fonts | ✅ done |
 
 **Legend:** ✅ done · 🟡 in progress (started, blocked/deferred) · ⬜ not started.
 
 **Recommended order:** F1 → F2 → F4 → F3 (close the engagement loop + cheap wins) → F8 → F7 (quality) → F6 (scale, also in optimizations) → F10 → then the Tier 3 bets based on whether the product goes B2C-growth (F12) or B2B (F13/F5/F11).
+
+---
+
+## Session changelog (font style + glyph-safety)
+
+### FEATURE — font style (typography) for images & carousels (F14)
+Added a 5-preset font picker (heading+body pairs) to the generate, carousel, autopilot, and review surfaces. Fonts are bundled and rendered server-side via resvg so output is identical on any host. Stored on `Post.fontStyle` / `Autopilot.fontStyle`, threaded through the whole generation path. Full detail in **F14** above.
+
+### BUGFIX — "tofu" boxes (▯) in rendered text for some fonts
+**Symptom (reported):** with the Tech preset, some slides showed a box glyph where a character should be — e.g. `Garbage▯collection` (a non-breaking/thin space) and `3▯4×` (an en-dash in `3–4×`).
+
+**Root cause:** the bundled fonts are *latin subsets* and don't contain every character the AI emits. resvg draws a missing glyph as a tofu box. Two hard-coded glyphs in the carousel footer (`♥`, `→`) were also missing from the subsets.
+
+**Fix (no heavier fonts):**
+1. A codepoint-based normalization pass in `infographic.service.js` (`sanitizeRenderText`, applied inside `esc()` — the single point every text node passes through, shared by both renderers) maps typographic specials to glyphs the fonts have (`–`→`-`, `…`→`...`, `→`→`->`, fancy spaces→space, curly quotes→straight) and drops anything still outside the safe Latin set (emoji/CJK/leftover symbols) so nothing can tofu.
+2. The Claude freehand SVG path also gets its `<text>` nodes sanitized (`sanitizeSvgTextNodes`).
+3. The footer heart/arrow are now drawn as **SVG shapes**, not font glyphs.
+
+Verified: brutal mixed-glyph input rendered through all 5 presets × infographic + dev-poster + cover/content/cta slides — zero unsafe glyphs survive, everything rasterizes. **Content quality is unaffected** (rendering-only change).
 
 ---
 
@@ -296,6 +355,7 @@ Scope: does anything in this project violate LinkedIn's Terms, API Terms, or Pro
 - **All publishing uses the official LinkedIn REST API** (`/rest/posts`, `/rest/images`, `/rest/documents`) with proper OAuth 2.0 (`w_member_social`) and member consent. No scraping, no headless-browser automation, no unofficial endpoints — these are the practices LinkedIn actually bans.
 - **Posting on the member's own behalf, with their token.** Autopilot/scheduler publish to the connecting user's own profile only. This is the supported use case for `w_member_social`.
 - **F7 variants / F3 calendar / downloads** introduce no new LinkedIn calls except the carousel document-status GET (an official, documented endpoint) — all compliant.
+- **F14 font style** adds **no LinkedIn calls at all** — it only changes how text is rasterized into the image/PDF. All bundled fonts are **SIL Open Font License**, so vendoring/redistribution is legal. The glyph-safety pass only normalizes how characters are *drawn*; it does not alter the post caption or fabricate content. Fully compliant.
 - **Tokens stored encrypted**; refresh handled per LinkedIn's OAuth flow.
 
 ### ⚠️ Watch items — allowed, but stay inside the lines
@@ -308,4 +368,4 @@ Scope: does anything in this project violate LinkedIn's Terms, API Terms, or Pro
 ### ❌ Do not build
 - Auto-liking / auto-following / auto-connecting / auto-DMing other members, scraping profiles or feeds, or any engagement automation toward **other** users' content. These violate the User Agreement and the API Terms and risk app/account bans. Nothing in the current codebase does this — keep it that way.
 
-**Verdict:** Current project (incl. this session's changes) is within LinkedIn policy. The only live caution is keeping autopilot volume/authenticity human-realistic, and gating F1 behind real scope/consent rather than fabricated metrics.
+**Verdict:** Current project (incl. this session's changes — F14 font style + glyph-safety) is within LinkedIn policy. The only live caution is keeping autopilot volume/authenticity human-realistic, and gating F1 behind real scope/consent rather than fabricated metrics.

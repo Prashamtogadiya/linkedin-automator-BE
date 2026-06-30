@@ -11,6 +11,8 @@ const VALID_GRADIENTS = ['indigo', 'sunset', 'ocean', 'emerald', 'rose', 'amber'
 
 const VALID_MESH_LAYOUTS = ['corners', 'bloom', 'band', 'mesh'];
 
+const { VALID_FONT_STYLES } = require('../constants/fonts');
+
 const generateSchema = z
   .object({
     mode: z.enum(['quick', 'detailed'], { required_error: 'Mode is required.' }),
@@ -21,6 +23,7 @@ const generateSchema = z
     colorTheme: z.enum(VALID_COLOR_THEMES).optional(),
   gradientPreset: z.enum(VALID_GRADIENTS).optional(),
     meshLayout: z.enum(VALID_MESH_LAYOUTS).optional(),
+    fontStyle: z.enum(VALID_FONT_STYLES).optional(),
     brandHandle: z.string().max(50).optional(),
     provider: z.enum(['claude', 'free']).optional(),
   })
@@ -92,6 +95,7 @@ const carouselGenerateSchema = z.object({
   colorTheme: z.enum(VALID_COLOR_THEMES).optional(),
   gradientPreset: z.enum(VALID_GRADIENTS).optional(),
     meshLayout: z.enum(VALID_MESH_LAYOUTS).optional(),
+    fontStyle: z.enum(VALID_FONT_STYLES).optional(),
   brandHandle: z.string().max(60).optional(),
   // What the corner badge / last-slide cue represents: an account ("Follow @x")
   // or the post topic (shown as a plain tag, no "Follow" verb).
@@ -124,6 +128,7 @@ const manualCreateSchema = z.object({
   colorTheme: z.enum(VALID_COLOR_THEMES).optional(),
   gradientPreset: z.enum(VALID_GRADIENTS).optional(),
     meshLayout: z.enum(VALID_MESH_LAYOUTS).optional(),
+    fontStyle: z.enum(VALID_FONT_STYLES).optional(),
   brandHandle: z.string().max(50).optional(),
 });
 
@@ -140,6 +145,7 @@ const autopilotSchema = z.object({
   colorTheme: z.enum(VALID_COLOR_THEMES).optional(),
   gradientPreset: z.enum(VALID_GRADIENTS).optional(),
     meshLayout: z.enum(VALID_MESH_LAYOUTS).optional(),
+    fontStyle: z.enum(VALID_FONT_STYLES).optional(),
   brandHandle: z.string().max(50).nullable().optional(),
   postFormat: z.enum(['text', 'carousel']).optional(),
   slideStyle: z.enum(['text', 'image']).optional(),

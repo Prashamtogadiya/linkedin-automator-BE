@@ -4,7 +4,7 @@
 
 Context: the heavy work is **generation** (LLM calls 10–40s) and **rendering** (resvg/sharp/pdfkit, CPU-bound). Everything runs in **one Node process**, **inside the HTTP request**. Two already-shipped wins (per `docs/SCALING_RENDER_PIPELINE.md`): mesh-blur → radial gradients (~13× faster), and the **Piscina worker pool** (`renderPool.service.js`) that moves rasterization/PDF off the main thread.
 
-Recently shipped (this session): **Drive OAuth client caching + retry** and **LLM transient-network retry** (see `O3` below) — already in `googleDrive.service.js`, `config/anthropic.js`, `config/llm.js`.
+Recently shipped: **Drive OAuth client caching + retry** and **LLM transient-network retry** (see `O3`), the **background job queue** (in-process → BullMQ/Redis; feature F6), the **image-proxy cache** (in-memory LRU + immutable headers; part of `O8`), and **deterministic font rendering + glyph-safety** (see `O12`). Files: `googleDrive.service.js`, `config/anthropic.js`, `config/llm.js`, `jobQueue.service.js`, `agent.controller.js`, `constants/fonts.js`, `infographic.service.js`, `carouselSlide.service.js`.
 
 ---
 
@@ -26,7 +26,9 @@ Recently shipped (this session): **Drive OAuth client caching + retry** and **LL
 
 ---
 
-## O2. Background job queue (BullMQ + Redis) + worker process
+## O2. Background job queue (BullMQ + Redis) + worker process  ✅ DONE (in-process default; Redis optional)
+
+**Shipped:** Implemented as feature **F6** with a **dual backend** so it needs no infra to use — an **in-process** queue (default, zero setup) that auto-upgrades to **BullMQ + Redis** when `REDIS_URL` + `bullmq`/`ioredis` are present (`jobQueue.service.js`). Generation controllers return `202 + { jobId }`; clients poll `GET /agent/jobs/:id`. Frontend `api.ts` enqueues→polls transparently with a progress bar. The notes below remain the reference for the **separate-worker-process / horizontal-scale** step (still pending: today the worker runs inside the web process; split it out + Redis when scaling beyond one instance — pairs with O5).
 
 **Why:** Even with O1, generation runs **inside the request** in the **web process**. That means: long-held HTTP connections (client/proxy timeouts, retries that double-spend LLM credit); work lost on deploy/crash; no cross-machine scaling; no built-in retries/backpressure/visibility.
 
@@ -134,20 +136,20 @@ Recently shipped (this session): **Drive OAuth client caching + retry** and **LL
 
 ---
 
-## O8. Caching layer (trending, credit, hot reads)
+## O8. Caching layer (trending, credit, hot reads)  ✅ image proxy done
 
 **Why:** Some reads recompute or re-query needlessly.
 
-**Current:** Trending topics are already cached in Mongo for 24h (good). Credit status (`GET /api/credit`) reads the singleton doc every call. Image proxy (`GET /api/agent/image/:fileId`) pulls bytes from Drive on every request with no caching.
+**Current:** Trending topics cached in Mongo for 24h (good). **Image proxy (`GET /api/agent/image/:fileId`) now caches** — an in-memory LRU (`imageCache` Map, max 200 entries) holds `{ buffer, mimeType }` keyed by `fileId`, and responses set `Cache-Control: public, max-age=31536000, immutable`. So repeat loads of the same Drive image hit neither Drive nor the network. Credit status (`GET /api/credit`) still reads the singleton doc every call.
 
-**After:** Hot reads served from memory/Redis or with HTTP cache headers; Drive image bytes cached/CDN'd.
+**After (remaining):** add an `ETag` (and optionally a CDN) in front of the image proxy; a tiny TTL cache on credit if the badge polls hot; when Redis exists (O2), move these caches there for multi-instance correctness (today the LRU is per-process).
 
 **How:**
-- **Image proxy:** set long `Cache-Control: public, max-age=...` + `ETag` on `serveImage` so browsers/CDN don't re-fetch (images are immutable per `fileId`). Optionally put a CDN in front. Biggest bandwidth/latency win for image carousels.
+- **Image proxy:** ✅ done (in-memory LRU + immutable `Cache-Control`). Still to do: `ETag` + optional CDN.
 - **Credit:** tiny in-process TTL cache (a few seconds) if the badge polls frequently.
 - When Redis exists (O2), centralize caches there for multi-instance correctness.
 
-**Effort:** ~2–3 h (image caching is the high-value part). **Risk:** low. **Payoff:** much faster image loads, less Drive traffic.
+**Effort:** image caching done; ETag/CDN ~1 h. **Risk:** low. **Payoff:** much faster image loads, less Drive traffic (already realized for repeat loads).
 
 ---
 
@@ -197,20 +199,37 @@ Recently shipped (this session): **Drive OAuth client caching + retry** and **LL
 
 ---
 
+## O12. Deterministic font rendering + glyph-safety  ✅ DONE
+
+**Why:** Two problems came with the font-style feature (F14). (1) resvg doesn't use the OS font menu like a browser — it only renders fonts you hand it. Relying on "Arial" worked on Windows dev but silently fell back to a serif on a bare Linux server, so output wasn't reproducible. (2) Bundled fonts are *latin subsets*; any character the AI emits that isn't in the font (en-dash, non-breaking space, curly quote, `→`, emoji) rasterized as a "tofu" box (▯) — a visible defect that would force the user to regenerate.
+
+**Current (after):**
+- **Bundled fonts loaded once.** `constants/fonts.js` reads the 10 vendored `.ttf` files (~440 KB) into **buffers a single time per worker** and passes them to resvg via `fontBuffers` with `loadSystemFonts: false`. So: identical pixels on any host, **no per-render disk I/O**, and a flat ~440 KB resident per worker (cheaper than the old `loadSystemFonts: true` which scanned the whole OS font dir).
+- **Glyph-safety pass.** `sanitizeRenderText` (codepoint-based, applied inside `esc()` — the one point every text node flows through in both renderers) maps typographic specials to safe glyphs (`–`→`-`, `…`→`...`, `→`→`->`, exotic spaces→space, curly quotes→straight) and drops anything still outside the safe Latin set. Claude's freehand SVG text nodes are sanitized too (`sanitizeSvgTextNodes`). The carousel footer heart/arrow are SVG shapes, not glyphs.
+
+**What it affects:** `constants/fonts.js`, `infographic.service.js`, `carouselSlide.service.js`, `render.worker.js` + `renderPool.service.js` (both rasterize paths use the shared `resvgFontOption()`), `agent.service.js` (Claude SVG sanitized). Output bytes change only where a special char is normalized — **no effect on generated content/text**.
+
+**Is it safe?** Yes. Pure string ops + vendored open-licensed (OFL) fonts; no new dependency, no external call, no LinkedIn surface. Negligible weight.
+
+**Effort:** done. **Risk:** very low. **Payoff:** reproducible cross-host rendering + zero broken-glyph boxes across all 5 font presets (no forced regenerations).
+
+---
+
 ## Recommended sequence
 
 | Step | Optimization | Effort | Risk | Payoff | When |
 |------|--------------|--------|------|--------|------|
-| O3 | External-call retries/reuse | done + ~3h | low | fewer load failures | **now (finish Tavily/LinkedIn)** |
+| O12 | Font rendering + glyph-safety | done | very low | reproducible render, no tofu | ✅ **done** |
+| O2 | Job queue (in-process → BullMQ) | done | medium | decouple, retry-safe, job UI | ✅ **done** (worker-split pending) |
+| O8 | Image proxy caching | done | low | fast image loads | ✅ **done** (ETag/CDN pending) |
+| O3 | External-call retries/reuse | done + ~3h | low | fewer load failures | **finish Tavily/LinkedIn** |
 | O1 | Render concurrency cap | 30 min | very low | predictable latency, no OOM | **now** |
 | O4 | DB indexes (scheduler compound!) | 1 h | very low | flat latency at scale | **now** |
 | O6 | Cut redundant LLM/DB work + prompt cache | half day | low | latency + big credit savings | soon |
-| O8 | Image proxy caching / CDN | 2–3 h | low | fast image loads | soon |
 | O11 | Rate limiting | 2–3 h | low | abuse/credit protection | soon |
 | O7 | Keep-alive + timeouts | 2 h | low | lower per-call latency | soon |
-| O2 | Job queue (BullMQ + Redis) | 1 day | medium | decouple + horizontal scale | when concurrency grows |
 | O5 | Scheduler out-of-process / locked | half day | med | safe multi-instance | before scaling to >1 instance |
-| O9 | Memory discipline | half day | low | burst survival | with O2 |
+| O9 | Memory discipline | half day | low | burst survival | with O2 worker-split |
 | O10 | Observability | 1 day | low | operability | ongoing |
 
-**Do now (cheap, high-value):** O1 + O4 + finish O3. **Next:** O6/O8/O11/O7. **The architectural step:** O2 (+ O5) once real concurrency arrives — that's what unlocks scaling beyond one box. All of these change *where/when/how many/how resilient* — none change the generated output bytes.
+**Done:** O12 (fonts) · O2 (job queue, in-process; split worker out for horizontal scale) · O8 image proxy cache · most of O3. **Do now (cheap, high-value):** O1 + O4 + finish O3 (Tavily/LinkedIn retries). **Next:** O6/O11/O7. **The architectural step:** split the O2 worker into its own process (+ O5 scheduler lock) once real concurrency arrives — that's what unlocks scaling beyond one box. All of these change *where/when/how many/how resilient* — none change the generated output text.
