@@ -154,6 +154,40 @@ const autopilotSchema = z.object({
   brandHandleType: z.enum(['account', 'topic']).optional(),
 });
 
+// F9 — idea bank + recurring series.
+const objectIdField = z
+  .string()
+  .regex(/^[a-f\d]{24}$/i, { message: 'Invalid id.' });
+
+const seriesCreateSchema = z.object({
+  name: z.string({ required_error: 'name is required.' }).trim().min(1).max(80),
+  description: z.string().max(500).optional(),
+  active: z.boolean().optional(),
+  daysOfWeek: z.array(z.number().int().min(0).max(6)).max(7).optional(),
+  color: z.string().max(30).nullable().optional(),
+});
+
+const seriesUpdateSchema = seriesCreateSchema.partial();
+
+const ideaCreateSchema = z.object({
+  title: z.string({ required_error: 'title is required.' }).trim().min(3).max(500),
+  notes: z.string().max(2000).optional(),
+  series: objectIdField.nullable().optional(),
+  status: z.enum(['active', 'used', 'archived']).optional(),
+  priority: z.number().int().min(-100).max(100).optional(),
+  postType: z.string().max(60).nullable().optional(),
+  origin: z.enum(['user', 'trending']).optional(),
+});
+
+const ideaUpdateSchema = z.object({
+  title: z.string().trim().min(3).max(500).optional(),
+  notes: z.string().max(2000).optional(),
+  series: objectIdField.nullable().optional(),
+  status: z.enum(['active', 'used', 'archived']).optional(),
+  priority: z.number().int().min(-100).max(100).optional(),
+  postType: z.string().max(60).nullable().optional(),
+});
+
 module.exports = {
   generateSchema,
   publishSchema,
@@ -168,5 +202,9 @@ module.exports = {
   carouselPublishSchema,
   carouselScheduleSchema,
   manualCreateSchema,
+  seriesCreateSchema,
+  seriesUpdateSchema,
+  ideaCreateSchema,
+  ideaUpdateSchema,
   TRANSFORM_ACTIONS,
 };

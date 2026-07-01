@@ -170,7 +170,14 @@ Current capabilities (baseline — already built, do NOT re-list as features):
 
 ---
 
-### F9. Idea/topic bank + recurring series
+### F9. Idea/topic bank + recurring series — ✅ DONE
+**Status:** Implemented end-to-end. A per-user **idea bank** the user accumulates, plus **recurring series** that give a theme its own weekday rhythm — and autopilot now draws from the bank **before** trending.
+- **Models:** new `Idea` (`title`, `notes`, `series` ref, `status` active/used/archived, `priority`, `postType`, `origin`, `usedCount`/`lastUsedAt`/`lastPost`) and `Series` (`name`, `description`, `active`, `daysOfWeek`, `color`) — all `linkedinUserId`-scoped.
+- **Service:** `ideas.service.js` — owner-scoped CRUD for both, plus the autopilot hooks `pickNextIdea(userId, localDay)` (prefers an active idea from a series scheduled for today, else the highest-priority/oldest active idea) and best-effort `markUsed`. Deleting a series **detaches** its ideas (keeps the backlog) rather than deleting them.
+- **API:** new `/api/ideas` router — `GET/POST /`, `PATCH/DELETE /:ideaId`, and `GET/POST/PATCH/DELETE /series[/:seriesId]` (all `requireAuth + requireLinkedIn`). Validated in `zodSchemas.js`.
+- **Autopilot integration:** `pickTopic` now returns `{ topic, ideaId, notes, postType }` — idea bank wins first, trending is the fallback (extracted to `pickTrendingTopic`, logic unchanged). `runOne` threads the idea's **notes → brief** (grounds the draft in what the user meant) and **postType override**, then marks the idea used once a draft exists (before publish, so a publish failure can't re-pick it).
+- **UI:** new `linkf/src/app/ideas/page.tsx` (nav: **Idea Bank**) — add/edit/archive/delete ideas with status filters, series tagging, priority; create series with per-weekday preference toggles and an active/paused switch. Types + CRUD wrappers in `api.ts`.
+
 **What:** A saved backlog of topic ideas the user (or trending fetch) accumulates, plus "series" (e.g. "Postgres tips, every Monday").
 
 **Why:** Autopilot currently picks from trending only. A topic bank gives the user editorial control over what autopilot draws from, and series enable themed consistency.
@@ -295,7 +302,7 @@ Current capabilities (baseline — already built, do NOT re-list as features):
 | F6 | Job queue (BullMQ) | 2 | 4 | 1 d | Redis | ✅ done (Redis optional) |
 | F7 | A/B variants | 2 | 3 | 1.5–2 d | credit cost | ✅ done |
 | F8 | Brand voice profiles | 2 | 3 | 2 d | — | ⬜ |
-| F9 | Topic bank / series | 2 | 3 | 2 d | — | ⬜ |
+| F9 | Topic bank / series | 2 | 3 | 2 d | — | ✅ done |
 | F10 | Carousel slide editor | 2 | 3 | 2–3 d | Drive, render pool | ⬜ |
 | F11 | Multi-platform publish | 3 | 5 | 1–2 wk | per-platform OAuth | ⬜ |
 | F12 | Self-improving loop | 3 | 5 | 1–2 wk | F1 | ⬜ |

@@ -1,6 +1,7 @@
 const { Autopilot } = require('../models/Autopilot');
 const { Post } = require('../models/Post');
 const { AgentService } = require('./agent.service');
+const { IdeasService } = require('./ideas.service');
 
 /** Local "YYYY-M-D" key for a config's timezone. */
 function localKey(date, tzOffset) {
@@ -61,10 +62,37 @@ class AutopilotService {
   }
 
   /**
+   * Picks the topic for the next autopilot run. F9: the user's idea bank wins
+   * first (a series scheduled for today, else any active idea); only when the
+   * bank is empty do we fall back to trending. Returns
+   * `{ topic, ideaId, notes, postType }` — ideaId is null for trending picks.
+   *
+   * @param {string} linkedinUserId
+   * @param {number} [tzOffset] JS getTimezoneOffset() minutes, for the "due today"
+   *   series check. Omitted → no day preference among series.
+   */
+  static async pickTopic(linkedinUserId, tzOffset) {
+    const localDay =
+      typeof tzOffset === 'number' ? localParts(new Date(), tzOffset).day : undefined;
+    const idea = await IdeasService.pickNextIdea(linkedinUserId, localDay);
+    if (idea) {
+      return {
+        topic: idea.title,
+        ideaId: idea._id,
+        notes: idea.notes || null,
+        postType: idea.postType || null,
+      };
+    }
+
+    const trending = await AutopilotService.pickTrendingTopic(linkedinUserId);
+    return { topic: trending, ideaId: null, notes: null, postType: null };
+  }
+
+  /**
    * Picks a trending topic the user hasn't posted about recently.
    * Falls back to the first trending topic, then a generic prompt.
    */
-  static async pickTopic(linkedinUserId) {
+  static async pickTrendingTopic(linkedinUserId) {
     const { topics } = await AgentService.getTrendingTopics();
     // Recency-ordered list of this user's past topics (index 0 = most recent).
     const recent = await Post.find({ linkedinUserId })
@@ -108,14 +136,18 @@ class AutopilotService {
 
   /** Generates one autopilot post for a due config, honoring its mode. */
   static async runOne(cfg) {
-    const topic = await AutopilotService.pickTopic(cfg.linkedinUserId);
+    const pick = await AutopilotService.pickTopic(cfg.linkedinUserId, cfg.tzOffset);
+    const { topic, ideaId, notes } = pick;
     const isCarousel = cfg.postFormat === 'carousel';
 
-    // Generate the draft in the configured format (text post or carousel).
+    // Generate the draft in the configured format (text post or carousel). An
+    // idea's notes flow through as the brief so the draft reflects what the user
+    // actually wanted; an idea's postType (when set) overrides the config default.
     const post = isCarousel
       ? await AgentService.generateCarousel({
           linkedinUserId: cfg.linkedinUserId,
           topic,
+          brief: notes || undefined,
           slideCount: cfg.slideCount,
           slideStyle: cfg.slideStyle,
           captionLength: cfg.captionLength,
@@ -132,7 +164,8 @@ class AutopilotService {
           linkedinUserId: cfg.linkedinUserId,
           mode: 'quick',
           topic,
-          postType: cfg.postType || 'Insight',
+          brief: notes || undefined,
+          postType: pick.postType || cfg.postType || 'Insight',
           generateImage: cfg.generateImage,
           colorTheme: cfg.colorTheme,
           gradientPreset: cfg.gradientPreset,
@@ -141,6 +174,10 @@ class AutopilotService {
           provider: cfg.provider,
           source: 'autopilot',
         });
+
+    // Consume the idea now that a draft exists (best-effort; before publish so a
+    // publish failure can't leave the idea to be re-picked next run).
+    if (ideaId) await IdeasService.markUsed(ideaId, post._id);
 
     if (cfg.mode === 'auto_publish') {
       try {

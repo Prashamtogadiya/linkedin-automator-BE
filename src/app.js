@@ -5,6 +5,7 @@ const cookieParser = require('cookie-parser');
 const { logger, fmtDuration } = require('./utils/logger');
 const authRoutes = require('./routes/auth.routes');
 const agentRoutes = require('./routes/agent.routes');
+const ideasRoutes = require('./routes/ideas.routes');
 const creditRoutes = require('./routes/credit.routes');
 
 const app = express();
@@ -61,6 +62,7 @@ app.get('/health', (_req, res) => {
 // ---------------------------------------------------------------------------
 app.use('/api/auth', authRoutes);
 app.use('/api/agent', agentRoutes);
+app.use('/api/ideas', ideasRoutes);
 app.use('/api/credit', creditRoutes);
 
 // ---------------------------------------------------------------------------
